@@ -1,9 +1,17 @@
+import 'handler.dart';
+
 /// 路由条目，注册在路由树上的 handler 描述。
 ///
 /// [method] 为 'ALL' 时表示中间件，否则为具体 HTTP 方法。
 /// [handler] 的类型由 [method] 决定：'ALL' 为 [ElMiddleware]，否则为 [ElHandler]。
 class ElRouteEntry {
-  ElRouteEntry({required this.method, required this.path, required this.handler, required this.paramNames});
+  ElRouteEntry({
+    required this.method,
+    required this.path,
+    required this.handler,
+    required this.paramNames,
+    this.middleware = const [],
+  });
 
   /// HTTP 方法，'ALL' 表示中间件
   final String method;
@@ -16,6 +24,9 @@ class ElRouteEntry {
 
   /// 路径模式中的参数名（位置序，与匹配时捕获的值一一对应）
   final List<String> paramNames;
+
+  /// 仅当前端点命中时执行的中间件，按注册时的顺序保存。
+  final List<ElMiddleware> middleware;
 }
 
 /// 路由匹配结果
@@ -39,7 +50,8 @@ class ElRouter {
   List<ElRouteEntry> get routes => List.unmodifiable(_routes);
 
   /// 注册路由或中间件。通配符只能放在最后一段。
-  void add(String method, String path, Object handler) {
+  void add(String method, String path, Object handler, {List<ElMiddleware> middleware = const []}) {
+    if (method == 'ALL' && middleware.isNotEmpty) throw ArgumentError('前缀中间件不能配置路由级中间件');
     final segments = _segments(path);
     final names = <String>[];
     var node = _roots.putIfAbsent(method, _ElNode.new);
@@ -57,12 +69,25 @@ class ElRouter {
         node = node.staticChildren.putIfAbsent(segment, _ElNode.new);
       }
     }
-    final entry = ElRouteEntry(method: method, path: path, handler: handler, paramNames: names);
+    if (method != 'ALL' && node.entries.isNotEmpty) {
+      throw StateError('重复路由：$method $path 与已注册的 ${node.entries.last.path} 冲突');
+    }
+    final entry = ElRouteEntry(
+      method: method,
+      path: path,
+      handler: handler,
+      paramNames: List.unmodifiable(names),
+      middleware: middleware.isEmpty ? const [] : List.unmodifiable(middleware),
+    );
     _routes.add(entry);
+    // 注册时展开端点中间件，匹配时直接复用；它们不进入前缀树或公开路由表。
+    for (final fn in entry.middleware) {
+      node.entries.add(ElRouteEntry(method: 'ALL', path: path, handler: fn, paramNames: const []));
+    }
     node.entries.add(entry);
   }
 
-  /// HEAD 优先匹配显式路由，未命中再尝试 GET。只有中间件命中时由服务器补上 404。
+  /// HEAD 优先匹配显式路由，未命中再尝试 GET。未命中端点时仍保留前缀中间件，由服务器处理 404 或 405。
   ElMatchResult? match(String method, String path) {
     final segments = _segments(path);
     final entries = <ElRouteEntry>[];
@@ -70,9 +95,20 @@ class ElRouter {
     final captured = <String>[];
     var route = method == 'ALL' ? null : _roots[method]?.find(segments, 0, captured);
     if (method == 'HEAD') route ??= _roots['GET']?.find(segments, 0, captured);
-    // 同一方法重复注册同一路径时，只分发第一个处理器，参数名也以它为准。
-    if (route != null) entries.add(route.entries.first);
+    if (route != null) entries.addAll(route.entries);
     return entries.isEmpty ? null : ElMatchResult(entries, captured);
+  }
+
+  /// 返回当前路径支持的方法，GET 隐含 HEAD。仅在没有命中端点时查询。
+  Set<String> allowedMethods(String path) {
+    final segments = _segments(path);
+    final allowed = <String>{};
+    for (final MapEntry(key: method, value: root) in _roots.entries) {
+      if (method == 'ALL' || root.find(segments, 0, null) == null) continue;
+      allowed.add(method);
+      if (method == 'GET') allowed.add('HEAD');
+    }
+    return allowed;
   }
 
   /// 将路径拆分为段，忽略首尾的空段（'/' 与空路径均返回 []）
@@ -103,7 +139,7 @@ class _ElNode {
     if (segment.isNotEmpty) paramChild?.collect(segments, index + 1, result);
   }
 
-  _ElNode? find(List<String> segments, int index, List<String> captured) {
+  _ElNode? find(List<String> segments, int index, List<String>? captured) {
     if (index == segments.length) {
       if (entries.isNotEmpty) return this;
     } else {
@@ -112,14 +148,14 @@ class _ElNode {
       if (exact != null) return exact;
 
       if (paramChild != null && segment.isNotEmpty) {
-        captured.add(segment);
+        captured?.add(segment);
         final match = paramChild!.find(segments, index + 1, captured);
         if (match != null) return match;
-        captured.removeLast();
+        captured?.removeLast();
       }
     }
     final wildcard = wildcardChild;
-    if (wildcard != null && wildcard.entries.first.paramNames.length > captured.length) {
+    if (captured != null && wildcard != null && wildcard.entries.last.paramNames.length > captured.length) {
       captured.add(segments.skip(index).join('/'));
     }
     return wildcard;

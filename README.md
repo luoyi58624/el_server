@@ -56,6 +56,23 @@ app.post('/users', (c) async => c.json(await c.req.json())); // 解析 JSON body
 注册方法：`get` / `post` / `put` / `delete` / `patch` / `head` / `options`。
 未注册 HEAD 路由时，HEAD 请求自动降级为 GET。
 
+### 分组与路由级中间件
+
+```dart
+app.group('/api', (api) {
+  api.use(logger());
+  api.group('/users', (users) {
+    users.get('/:id', getUser);
+    users.delete('/:id', deleteUser, middleware: [auth, admin]);
+  });
+});
+```
+
+分组同步注册，可嵌套。先执行前缀中间件，再按列表顺序执行当前路由的中间件。
+同一方法的等价路径（如 /users/:id 与 /users/:name）注册时抛出 StateError。
+路径存在但方法不匹配时返回 405 和 Allow；路径不存在时才调用 notFound。
+group 和 route 使用注册时的路由快照，onError 和 notFound 由主应用配置。
+
 ## 请求
 
 ```dart
@@ -94,6 +111,9 @@ app.use((c, next) => c.json({'error': 'blocked'}, statusCode: 403));
 中间件之间通过 `c.set('key', value)` / `c.get<T>('key')` 传递数据。
 
 ## 错误处理
+
+业务层可以直接抛出 `throw ElHttpException(404, '用户不存在');`。默认返回指定的状态码和纯文本消息，其他异常默认返回 500。
+自定义 onError 优先处理所有异常，原始堆栈可通过 `c.stackTrace` 获取。
 
 ```dart
 app.notFound((c) => c.json({'error': 'not found'}, statusCode: 404));

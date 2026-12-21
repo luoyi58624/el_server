@@ -4,21 +4,11 @@ import 'dart:io';
 import 'package:el_log/el_log.dart';
 
 import 'context.dart';
+import 'handler.dart';
+import 'http_exception.dart';
 import 'request.dart';
 import 'response.dart';
 import 'router.dart';
-
-/// 路由处理器：接收 [ElContext]，返回 [ElResponse]
-typedef ElHandler = FutureOr<ElResponse> Function(ElContext c);
-
-/// 中间件必须返回响应。可直接返回 next()、替换下游响应，或提前返回而不调用下游。
-typedef ElMiddleware = FutureOr<ElResponse> Function(ElContext c, ElNext next);
-
-/// 调用下一层并获取响应，每层只能调用一次。
-typedef ElNext = Future<ElResponse> Function();
-
-/// 错误处理器
-typedef ElErrorHandler = FutureOr<ElResponse> Function(Object error, ElContext c);
 
 /// 简洁的 Hono 风格 Web 框架。
 ///
@@ -39,32 +29,39 @@ class ElServer {
   /// 全部已注册的路由（用于 OpenAPI 生成等）
   List<ElRouteEntry> get routes => _router.routes;
 
-  /// 注册 GET 路由
+  /// 注册 GET 路由。[middleware] 在前缀中间件之后按列表顺序执行，仅作用于当前路由。
   ///
   /// 路径支持参数 `:id` 与通配 `*` / `*filepath`：
   /// ```dart
   /// app.get('/users/:id', (c) => c.json({'id': c.param('id')}));
   /// app.get('/files/*', (c) => c.text('file'));
   /// ```
-  ElServer get(String path, ElHandler handler) => _add('GET', path, handler);
+  ElServer get(String path, ElHandler handler, {List<ElMiddleware> middleware = const []}) =>
+      _add('GET', path, handler, middleware);
 
   /// 注册 POST 路由
-  ElServer post(String path, ElHandler handler) => _add('POST', path, handler);
+  ElServer post(String path, ElHandler handler, {List<ElMiddleware> middleware = const []}) =>
+      _add('POST', path, handler, middleware);
 
   /// 注册 PUT 路由
-  ElServer put(String path, ElHandler handler) => _add('PUT', path, handler);
+  ElServer put(String path, ElHandler handler, {List<ElMiddleware> middleware = const []}) =>
+      _add('PUT', path, handler, middleware);
 
   /// 注册 DELETE 路由
-  ElServer delete(String path, ElHandler handler) => _add('DELETE', path, handler);
+  ElServer delete(String path, ElHandler handler, {List<ElMiddleware> middleware = const []}) =>
+      _add('DELETE', path, handler, middleware);
 
   /// 注册 PATCH 路由
-  ElServer patch(String path, ElHandler handler) => _add('PATCH', path, handler);
+  ElServer patch(String path, ElHandler handler, {List<ElMiddleware> middleware = const []}) =>
+      _add('PATCH', path, handler, middleware);
 
   /// 注册 HEAD 路由（未注册时 HEAD 请求自动降级为 GET）
-  ElServer head(String path, ElHandler handler) => _add('HEAD', path, handler);
+  ElServer head(String path, ElHandler handler, {List<ElMiddleware> middleware = const []}) =>
+      _add('HEAD', path, handler, middleware);
 
   /// 注册 OPTIONS 路由
-  ElServer options(String path, ElHandler handler) => _add('OPTIONS', path, handler);
+  ElServer options(String path, ElHandler handler, {List<ElMiddleware> middleware = const []}) =>
+      _add('OPTIONS', path, handler, middleware);
 
   /// 注册中间件，[path] 为 '*' 时作用于所有请求，否则作用于该路径及其全部子路径
   ///
@@ -89,7 +86,14 @@ class ElServer {
     return this;
   }
 
-  /// 挂载子应用到 [basePath] 前缀下，子应用的中间件（ALL 条目）一并生效
+  /// 同步注册带公共前缀的路由。支持嵌套，错误和 404 由主应用处理。
+  ElServer group(String prefix, void Function(ElServer group) configure) {
+    final group = ElServer();
+    configure(group);
+    return route(prefix, group);
+  }
+
+  /// 复制子应用当前的路由和中间件到 [basePath] 下，不复制 onError、notFound。
   ///
   /// ```dart
   /// final api = ElServer()..get('/users', (c) => c.json({'users': []}));
@@ -99,7 +103,7 @@ class ElServer {
     final prefix = basePath.endsWith('/') ? basePath.substring(0, basePath.length - 1) : basePath;
     for (final entry in subApp._router.routes) {
       final path = entry.path.startsWith('/') ? prefix + entry.path : '$prefix/${entry.path}';
-      _add(entry.method, path, entry.handler);
+      _add(entry.method, path, entry.handler, entry.middleware);
     }
     return this;
   }
@@ -156,8 +160,8 @@ class ElServer {
     return ElHttpServer._(server);
   }
 
-  ElServer _add(String method, String path, Object handler) {
-    _router.add(method, path, handler);
+  ElServer _add(String method, String path, Object handler, [List<ElMiddleware> middleware = const []]) {
+    _router.add(method, path, handler, middleware: middleware);
     return this;
   }
 
@@ -172,7 +176,13 @@ class ElServer {
       ElResponse response;
       try {
         if (i == entries.length) {
-          response = _notFoundHandler == null ? context.notFound() : await _notFoundHandler!(context);
+          // 在中间件之后判断，允许 CORS 预检等先行返回。
+          final allowed = _router.allowedMethods(context.path);
+          if (allowed.isNotEmpty) {
+            response = context.text('Method Not Allowed', statusCode: 405, headers: {'allow': allowed.join(', ')});
+          } else {
+            response = _notFoundHandler == null ? context.notFound() : await _notFoundHandler!(context);
+          }
         } else {
           final entry = entries[i];
           if (entry.method == 'ALL') {
@@ -193,6 +203,7 @@ class ElServer {
   /// 错误处理器自身失败时直接兜底，避免外层中间件重复调用它。
   Future<ElResponse> _handleError(Object error, StackTrace stack, ElContext context) async {
     context.error = error;
+    context.stackTrace = stack;
     final handler = _errorHandler;
     if (handler != null) {
       try {
@@ -200,6 +211,8 @@ class ElServer {
       } catch (failure, trace) {
         el.w(failure, title: 'ElServer onError', stackTrace: trace);
       }
+    } else if (error is ElHttpException) {
+      return context.text(error.message, statusCode: error.statusCode, headers: error.headers);
     }
     el.w(error, title: 'ElServer Error', stackTrace: stack);
     return context.text('Internal Server Error', statusCode: 500);
@@ -221,13 +234,8 @@ class ElServer {
       if ((response.headers['content-type'] ?? '').contains('text/event-stream')) {
         httpResponse.bufferOutput = false;
       }
-      if (httpRequest.method == 'HEAD') {
-        await httpResponse.close();
-        return;
-      }
-      await for (final chunk in response.read()) {
-        httpResponse.add(chunk);
-      }
+      // 让 HttpResponse 管理流的暂停与恢复，避免手动逐块写入。
+      if (httpRequest.method != 'HEAD') await httpResponse.addStream(response.read());
       await httpResponse.close();
     } catch (error, stack) {
       el.w(error, title: 'ElServer 请求处理失败', stackTrace: stack);

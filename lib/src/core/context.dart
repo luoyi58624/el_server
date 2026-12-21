@@ -33,6 +33,9 @@ class ElContext {
   /// 请求处理过程中产生的错误（供 after 阶段中间件检查）
   Object? error;
 
+  /// 最近一次请求处理异常的原始堆栈，可在 onError 中读取。
+  StackTrace? stackTrace;
+
   /// 最近一层返回的响应，供 await next() 之后的日志等逻辑读取。
   ElResponse? get response => _response;
   ElResponse? _response;
