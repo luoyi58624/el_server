@@ -26,6 +26,8 @@ cd example
 dart run bin/main.dart
 ```
 
+[HTTP 性能测试与复现步骤](benchmark/README.md)：使用 oha 对比不同运行时、多 isolate 和大路由表。
+
 ## 快速开始
 
 ```dart
