@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -64,7 +65,7 @@ class ElUploadedFile {
     required this.bytes,
   });
 
-  /// 清洗后的文件名（已去除路径，安全用于存储）
+  /// 已去除目录的客户端文件名。落盘时仍应使用服务器生成的路径。
   final String filename;
 
   /// 客户端原始文件名（可能含路径/危险字符，不要直接用于存储）
@@ -98,11 +99,70 @@ extension ElMultipartRequest on ElRequest {
   ///
   /// 格式错误返回 400，超限返回 413，不支持的媒体类型返回 415。
   Future<ElMultipartFormData> multipart({int? maxFileSize, int? maxTotalSize, List<String>? allowedMimeTypes}) async {
+    final fields = <String, List<String>>{};
+    final files = <String, List<ElUploadedFile>>{};
+    await for (final part in multipartStream(
+      maxFileSize: maxFileSize,
+      maxTotalSize: maxTotalSize,
+      allowedMimeTypes: allowedMimeTypes,
+    )) {
+      final filename = part.filename;
+      if (filename == null) {
+        final value = await part.text();
+        fields.putIfAbsent(part.name, () => []).add(value);
+      } else {
+        final bytes = BytesBuilder(copy: false);
+        await part.read().forEach(bytes.add);
+        files
+            .putIfAbsent(part.name, () => [])
+            .add(
+              ElUploadedFile(
+                filename: filename,
+                originalFilename: part.originalFilename,
+                contentType: part.contentType,
+                bytes: bytes.takeBytes(),
+              ),
+            );
+      }
+    }
+    return ElMultipartFormData(fields: fields, files: files);
+  }
+
+  /// 顺序读取表单各部分，文件不会预先载入内存。必须在当前循环内等待 read() 消费完成。
+  /// 跳过的部分自动排空，仍执行大小限制。请完整遍历以确认结束边界和总大小。
+  Stream<ElMultipartPart> multipartStream({
+    int? maxFileSize,
+    int? maxTotalSize,
+    List<String>? allowedMimeTypes,
+  }) async* {
     if (mediaType != 'multipart/form-data') throw ElHttpException(415, 'Expected multipart/form-data');
+    if (maxFileSize != null) RangeError.checkNotNegative(maxFileSize, 'maxFileSize');
     if (maxTotalSize != null) body.restrictTo(maxTotalSize, declaredLength: raw?.contentLength);
     try {
       final boundary = _extractBoundary(headers['content-type']!);
-      return _parseMultipart(await bytes(), boundary, maxFileSize: maxFileSize, allowedMimeTypes: allowedMimeTypes);
+      final reader = _MultipartReader(body.read(), boundary);
+      try {
+        await reader.begin();
+        while (!reader.done) {
+          final block = await reader.headers();
+          final name = _dispositionValue(block, 'name');
+          if (name == null || name.isEmpty) throw const FormatException();
+          final filename = _dispositionValue(block, 'filename');
+          final type =
+              _headerValue(block, 'content-type') ?? (filename == null ? 'text/plain' : 'application/octet-stream');
+          if (filename != null && allowedMimeTypes != null && !_mimeAllowed(type, allowedMimeTypes)) {
+            throw ElHttpException(415, 'Unsupported file type');
+          }
+          final part = ElMultipartPart._(name, filename, type, reader, filename == null ? null : maxFileSize);
+          yield part;
+          if (!part._started) await part.read().drain<void>();
+          if (!part._finished) throw StateError('请在读取下一个 part 前完整消费当前 part');
+        }
+        // 结束边界后的附加字节也计入总大小上限。
+        while (await reader.input.moveNext()) {}
+      } finally {
+        await reader.input.cancel();
+      }
     } on FormatException {
       throw ElHttpException(400, 'Invalid multipart body');
     }
@@ -110,112 +170,170 @@ extension ElMultipartRequest on ElRequest {
 
   /// 从 Content-Type 提取 boundary，校验合法性（RFC 2046）
   String _extractBoundary(String contentType) {
-    final parts = contentType.split(';');
-    final boundaryPart = parts.firstWhere((part) => part.trim().startsWith('boundary='), orElse: () => '').trim();
-    if (boundaryPart.isEmpty) {
-      throw FormatException('ElServer Error: multipart 缺少 boundary 参数');
+    final String? boundary;
+    try {
+      boundary = ContentType.parse(contentType).parameters['boundary'];
+    } on HttpException {
+      throw const FormatException('无效的 multipart Content-Type');
     }
-    var boundary = boundaryPart.substring('boundary='.length).trim();
-    if (boundary.startsWith('"') && boundary.endsWith('"') && boundary.length >= 2) {
-      boundary = boundary.substring(1, boundary.length - 1);
-    }
-    if (boundary.isEmpty) {
-      throw FormatException('ElServer Error: boundary 不能为空');
-    }
-    if (boundary.length > 70) {
-      throw FormatException('ElServer Error: boundary 长度超过 70');
+    if (boundary == null || boundary.isEmpty || boundary.length > 70 || boundary.contains(RegExp(r'[\r\n]'))) {
+      throw const FormatException('无效的 multipart boundary');
     }
     return boundary;
   }
 }
 
-/// 解析 multipart body 字节流
-ElMultipartFormData _parseMultipart(
-  Uint8List body,
-  String boundary, {
-  int? maxFileSize,
-  List<String>? allowedMimeTypes,
-}) {
-  final delimiter = utf8.encode('--$boundary');
-  final fields = <String, List<String>>{};
-  final files = <String, List<ElUploadedFile>>{};
+/// 当前表单部分，仅在 multipartStream 当前迭代内有效。
+final class ElMultipartPart {
+  ElMultipartPart._(this.name, this.originalFilename, this.contentType, this._reader, this._limit);
 
-  var offset = 0;
-  while (true) {
-    final start = _indexOf(body, delimiter, offset);
-    if (start < 0) throw FormatException('缺少 multipart 分隔符');
+  final String name;
+  final String? originalFilename;
+  final String contentType;
+  final _MultipartReader _reader;
+  final int? _limit;
+  bool _started = false;
+  bool _finished = false;
 
-    var pos = start + delimiter.length;
-    // 结束标记 '--'
-    if (pos + 1 < body.length && body[pos] == 0x2D && body[pos + 1] == 0x2D) break;
+  /// 清除路径后的客户端文件名。服务端落盘应另行生成文件名。
+  String? get filename => originalFilename == null ? null : _sanitizeFilename(originalFilename!);
 
-    // 跳过 boundary 后的换行
-    if (pos + 1 < body.length && body[pos] == 0x0D && body[pos + 1] == 0x0A) {
-      pos += 2;
-    } else if (pos < body.length && body[pos] == 0x0A) {
-      pos += 1;
+  /// 一次性字节流。落盘时也可以使用 [saveTo]。
+  Stream<List<int>> read() async* {
+    if (_started) throw StateError('part 只能读取一次');
+    _started = true;
+    var size = 0;
+    await for (final chunk in _reader.content()) {
+      size += chunk.length;
+      if (_limit != null && size > _limit) throw ElHttpException(413, 'File Too Large');
+      yield chunk;
     }
-
-    // 头部区：以空行（\r\n\r\n）结束
-    final headerEnd = _indexOf(body, const [0x0D, 0x0A, 0x0D, 0x0A], pos);
-    if (headerEnd < 0) {
-      throw FormatException('ElServer Error: multipart part 缺少头部结束');
-    }
-    final headerBlock = utf8.decode(body.sublist(pos, headerEnd));
-    final contentStart = headerEnd + 4; // '\r\n\r\n'
-
-    // 内容区：到下一个 boundary（去掉尾部 '\r\n'）
-    final next = _indexOf(body, delimiter, contentStart);
-    if (next < 0) {
-      throw FormatException('ElServer Error: multipart part 缺少结束边界');
-    }
-    var contentEnd = next;
-    if (contentEnd >= contentStart + 2 && body[contentEnd - 2] == 0x0D && body[contentEnd - 1] == 0x0A) {
-      contentEnd -= 2;
-    }
-    if (contentEnd < contentStart) throw FormatException('无效的 multipart 内容');
-    final content = Uint8List.sublistView(body, contentStart, contentEnd);
-
-    final name = _dispositionValue(headerBlock, 'name');
-    final originalFilename = _dispositionValue(headerBlock, 'filename');
-    if (name == null || name.isEmpty) {
-      throw FormatException('ElServer Error: multipart part 缺少 name 参数');
-    }
-
-    if (originalFilename != null) {
-      // 文件 part
-      if (maxFileSize != null && content.length > maxFileSize) {
-        throw ElHttpException(413, 'File Too Large');
-      }
-      final mime = _headerValue(headerBlock, 'content-type') ?? 'application/octet-stream';
-      if (allowedMimeTypes != null && !_mimeAllowed(mime, allowedMimeTypes)) {
-        throw ElHttpException(415, 'Unsupported file type');
-      }
-      final filename = _sanitizeFilename(originalFilename);
-      files
-          .putIfAbsent(name, () => [])
-          .add(
-            ElUploadedFile(
-              filename: filename,
-              originalFilename: originalFilename,
-              contentType: mime,
-              bytes: Uint8List.fromList(content),
-            ),
-          );
-    } else {
-      fields.putIfAbsent(name, () => []).add(utf8.decode(content));
-    }
-
-    offset = next;
+    _finished = true;
   }
 
-  return ElMultipartFormData(fields: fields, files: files);
+  /// 逐块写入新文件，返回字节数。拒绝覆盖已有文件，当前部分失败则删除半成品。
+  /// 若后续部分失败，调用方仍需按业务需要清理本次已完成的文件。
+  Future<int> saveTo(String path) async {
+    final file = await File(path).create(exclusive: true);
+    try {
+      final output = await file.open(mode: FileMode.write);
+      try {
+        var size = 0;
+        await for (final chunk in read()) {
+          await output.writeFrom(chunk);
+          size += chunk.length;
+        }
+        return size;
+      } finally {
+        await output.close();
+      }
+    } catch (_) {
+      if (await file.exists()) await file.delete();
+      rethrow;
+    }
+  }
+
+  /// 将当前字段完整解码为 UTF-8；大文件请使用 read()。
+  Future<String> text() async {
+    try {
+      return await utf8.decodeStream(read());
+    } on FormatException {
+      throw ElHttpException(400, 'Invalid multipart text');
+    }
+  }
 }
 
-/// 搜索 [pattern] 在 [bytes] 中从 [start] 起的首次出现位置，未找到返回 -1
-int _indexOf(Uint8List bytes, List<int> pattern, int start) {
+/// 仅保留当前块和可能跨块的分隔符前缀；通过 StreamIterator 让下游写入速度控制上游。
+final class _MultipartReader {
+  _MultipartReader(Stream<List<int>> stream, String boundary)
+    : input = StreamIterator(stream),
+      delimiter = utf8.encode('\r\n--$boundary');
+
+  final StreamIterator<List<int>> input;
+  final List<int> delimiter;
+  Uint8List _buffer = Uint8List.fromList([13, 10]);
+  bool done = false;
+
+  Future<void> _more() async {
+    if (!await input.moveNext()) throw ElHttpException(400, 'Incomplete multipart body');
+    final chunk = input.current;
+    if (_buffer.isEmpty && chunk is Uint8List) {
+      _buffer = chunk;
+      return;
+    }
+    final bytes = Uint8List(_buffer.length + chunk.length);
+    bytes.setAll(0, _buffer);
+    bytes.setAll(_buffer.length, chunk);
+    _buffer = bytes;
+  }
+
+  void _skip(int n) => _buffer = Uint8List.sublistView(_buffer, n);
+
+  bool _boundary() {
+    final offset = delimiter.length;
+    final end = _buffer[offset] == 45 && _buffer[offset + 1] == 45;
+    if (!end && !(_buffer[offset] == 13 && _buffer[offset + 1] == 10)) return false;
+    done = end;
+    _skip(offset + 2);
+    return true;
+  }
+
+  Future<void> begin() async {
+    while (_buffer.length < delimiter.length + 2) {
+      await _more();
+    }
+    if (_indexOf(_buffer, delimiter) != 0 || !_boundary()) throw const FormatException();
+  }
+
+  Future<String> headers() async {
+    final header = BytesBuilder();
+    while (true) {
+      final end = _indexOf(_buffer, const [13, 10, 13, 10]);
+      // 保留可能跨块的 CRLFCRLF 前缀；避免每收到一个小块就复制整个头。
+      final count = end < 0 ? _buffer.length - 3 : end;
+      if (header.length + count > 16384) throw ElHttpException(413, 'Multipart headers too large');
+      if (count > 0) {
+        header.add(Uint8List.sublistView(_buffer, 0, count));
+        _skip(count);
+      }
+      if (end >= 0) {
+        _skip(4);
+        return utf8.decode(header.takeBytes());
+      }
+      await _more();
+    }
+  }
+
+  Stream<List<int>> content() async* {
+    while (true) {
+      final index = _indexOf(_buffer, delimiter);
+      if (index == 0) {
+        while (_buffer.length < delimiter.length + 2) {
+          await _more();
+        }
+        if (_boundary()) return;
+      }
+      // 伪分隔符属于文件内容；若没有完整匹配，只输出不可能属于边界的字节。
+      var count = index == 0 ? 1 : index;
+      if (index < 0) {
+        count = (_buffer.length - delimiter.length + 1).clamp(0, _buffer.length);
+        while (count < _buffer.length && _buffer[count] != delimiter.first) {
+          count++;
+        }
+      }
+      if (count > 0) {
+        final chunk = Uint8List.sublistView(_buffer, 0, count);
+        _skip(count);
+        yield chunk;
+      }
+      if (index < 0) await _more();
+    }
+  }
+}
+
+int _indexOf(Uint8List bytes, List<int> pattern) {
   outer:
-  for (var i = start; i <= bytes.length - pattern.length; i++) {
+  for (var i = 0; i <= bytes.length - pattern.length; i++) {
     for (var j = 0; j < pattern.length; j++) {
       if (bytes[i + j] != pattern[j]) continue outer;
     }
@@ -227,14 +345,10 @@ int _indexOf(Uint8List bytes, List<int> pattern, int start) {
 /// 从 part 头部取 Content-Disposition 参数值：`name="xxx"` / `filename="yyy"`，
 /// 同时兼容无引号的 token 形式
 String? _dispositionValue(String headerBlock, String key) {
-  final line = headerBlock
-      .split('\r\n')
-      .firstWhere((l) => l.trimLeft().toLowerCase().startsWith('content-disposition'), orElse: () => '');
-  if (line.isEmpty) return null;
-  final quoted = RegExp('$key="([^"]*)"').firstMatch(line);
-  if (quoted != null) return quoted.group(1);
-  final bare = RegExp('$key=([^;\\s]+)').firstMatch(line);
-  return bare?.group(1);
+  final line = _headerValue(headerBlock, 'content-disposition');
+  if (line == null) return null;
+  final match = RegExp(';\\s*$key\\s*=\\s*(?:"([^"]*)"|([^;\\s"]+))', caseSensitive: false).firstMatch(line);
+  return match?.group(1) ?? match?.group(2);
 }
 
 /// 从 part 头部取指定头（如 content-type）的值

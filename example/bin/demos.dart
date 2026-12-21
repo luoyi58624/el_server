@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:el_server/auth.dart';
@@ -195,6 +196,84 @@ abstract final class Demos {
       store.setItem('note', text);
       return c.json({'previous': previous, 'saved': text});
     });
+
+    // demo: csrf
+    app.post('/demo/csrf', (c) {
+      return c.json({'origin': c.headers['origin'], 'accepted': true});
+    }, middleware: [csrf()]);
+
+    // demo: signed
+    // 仅供本机演示。正式环境从密钥管理服务或环境变量加载随机密钥。
+    final signer = ElCookieSigner('local-only-cookie-example-not-a-secret');
+    app.get('/demo/signed', (c) {
+      final previous = signer.read(c.req, 'signedVisits');
+      final visits = (int.tryParse(previous ?? '') ?? 0) + 1;
+      c.cookie(
+        signer.sign('signedVisits', '$visits')
+          ..path = '/demo/signed'
+          ..httpOnly = true
+          ..sameSite = SameSite.lax,
+      );
+      return c.json({'verified': previous != null, 'visits': visits});
+    });
+
+    // demo: etag
+    app.get('/demo/etag', (c) {
+      return c.json({'version': c.queryParam('v', '1')});
+    }, middleware: [etag()]);
+
+    // demo: ip
+    app.get(
+      '/demo/ip',
+      (c) => c.json({'client': c.req.ip}),
+      middleware: [
+        ipRestriction(allow: ['127.0.0.0/8', '::1']),
+      ],
+    );
+
+    // demo: limit
+    app.get(
+      '/demo/limit',
+      (c) => c.text('OK'),
+      middleware: [rateLimit(limit: 3, duration: const Duration(seconds: 10))],
+    );
+
+    // demo: timing
+    app.get('/demo/timing', (c) async {
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      return c.text('OK');
+    }, middleware: [serverTiming()]);
+
+    // demo: uploadStream
+    app.post('/demo/upload-stream', (c) async {
+      final results = <Map<String, Object>>[];
+      await for (final part in c.req.multipartStream(maxFileSize: 1 << 20)) {
+        if (part.filename == null) continue;
+        var chunks = 0;
+        var size = 0;
+        await for (final chunk in part.read()) {
+          chunks++;
+          size += chunk.length;
+        }
+        results.add({'name': part.filename!, 'chunks': chunks, 'bytes': size});
+      }
+      return c.json(results);
+    });
+
+    // demo: policy
+    app.post('/demo/policy', (c) async {
+      return c.text(await c.req.text());
+    }, options: const ElRouteOptions(maxBodySize: 12));
+
+    // demo: cancellation
+    app.get('/demo/cancellation', (c) async {
+      final completed = Completer<bool>();
+      final delay = c.query['mode'] == '超时' ? 800 : 20;
+      final work = Timer(Duration(milliseconds: delay), () => completed.complete(true));
+      final ok = await Future.any([completed.future, c.cancelled.then((_) => false)]);
+      work.cancel();
+      return c.text(ok ? '处理完成' : '任务已取消');
+    }, options: const ElRouteOptions(requestTimeout: Duration(milliseconds: 200)));
 
     // demo: end
     // 只读取指定文件中的示例片段，不对外开放源码目录或任意文件路径。

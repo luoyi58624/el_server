@@ -227,8 +227,7 @@ class _PublicLogStore {
 /// - 本地 API 演示（ElStorage 持久化 users CRUD + 明文 public_logs）
 void main() async {
   final port = int.tryParse(Platform.environment['PORT'] ?? '') ?? 8080;
-  // 示例允许 100 MiB 单文件，完整请求另留 1 MiB 给表单字段和边界。
-  final app = ElServer(maxMultipartSize: 101 << 20);
+  final app = ElServer();
   app.use(requestId());
   app.use(secureHeaders());
   app.use(compress(), path: '/demo/examples');
@@ -316,17 +315,24 @@ void main() async {
 
   // ---------- 文件上传：仪表盘上传后端 ----------
   app.post('/api/upload', (c) async {
-    final form = await c.req.multipart(maxFileSize: 100 * 1024 * 1024);
-    final files = form.files.values.expand((e) => e).toList();
-    final dir = Directory('uploads');
-    if (!dir.existsSync()) dir.createSync(recursive: true);
-    for (final file in files) {
-      await file.saveTo('uploads/${file.filename}');
+    final dir = await Directory('uploads').create(recursive: true);
+    final batch = await dir.createTemp('batch-');
+    final files = <Map<String, Object>>[];
+    try {
+      await for (final part in c.req.multipartStream(maxFileSize: 100 << 20)) {
+        if (part.filename == null) continue;
+        // 不把客户端提供的路径用于写入；本次请求完全成功后才保留这一批文件。
+        final size = await part.saveTo('${batch.path}/${files.length}.bin');
+        files.add({'filename': part.filename!, 'size': size, 'contentType': part.contentType});
+      }
+      if (files.isEmpty) throw ElHttpException(400, '缺少文件');
+      if (c.isCancelled) throw ElHttpException(408, '上传已取消');
+      return c.json({'files': files});
+    } catch (_) {
+      await batch.delete(recursive: true);
+      rethrow;
     }
-    return c.json({
-      'files': files.map((f) => {'filename': f.filename, 'size': f.size, 'contentType': f.contentType}).toList(),
-    });
-  });
+  }, options: const ElRouteOptions(maxBodySize: 101 << 20));
 
   // ---------- 本地 API 演示（ElStorage 快照持久化） ----------
   // 1.0 仅使用普通 JSON 快照，独立目录保留旧版编码文件。

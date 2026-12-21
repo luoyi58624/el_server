@@ -105,6 +105,50 @@ const samples = [
     fields: [['text', '共享便签', 'Hello, el_server!']],
     request: data => ['/demo/note', json(JSON.stringify(data))],
   },
+  {
+    id: 'csrf', title: 'CSRF 来源校验', path: '/demo/csrf', method: 'POST',
+    intro: '浏览器自动发送 Origin。此 POST 只允许同源请求，缺失 Origin 时校验 Referer，两者都没有则返回 403。',
+    request: () => ['/demo/csrf', {method: 'POST'}],
+  },
+  {
+    id: 'signed', title: '签名 Cookie', path: '/demo/signed',
+    intro: '连续发送两次。第一次设置签名 Cookie，第二次 verified 为 true。清除或修改 Cookie 后计数重新开始。',
+  },
+  {
+    id: 'etag', title: '动态 ETag', path: '/demo/etag',
+    intro: '复制响应头中的 ETag（含引号）填入 If-None-Match，再次发送得到 304。修改版本后得到 200 和新标签。',
+    fields: [['v', '版本', '1'], ['tag', 'If-None-Match', '']],
+    request: ({v, tag}) => ['/demo/etag' + query({v}), {headers: tag ? {'If-None-Match': tag} : {}}],
+  },
+  {
+    id: 'ip', title: 'IP 与 CIDR 访问控制', path: '/demo/ip',
+    intro: '只允许 IPv4 回环网段和 IPv6 本机地址。服务端读取真实连接或可信代理解析出的 IP。',
+  },
+  {
+    id: 'limit', title: '固定窗口限流', path: '/demo/limit',
+    intro: '10 秒内连续发送 4 次。第四次返回 429，在响应头查看 Retry-After，等待窗口过期后重试。',
+  },
+  {
+    id: 'timing', title: 'Server-Timing 耗时', path: '/demo/timing',
+    intro: '模拟 30 毫秒业务处理。对比响应头 Server-Timing 的耗时与浏览器测得的总耗时。',
+  },
+  {
+    id: 'uploadStream', title: '分块读取上传', path: '/demo/upload-stream', method: 'POST',
+    intro: '选择不超过 1 MiB 的文件，按块统计字节数，不保存到磁盘。实际块数取决于网络与数据大小。',
+    fields: [['file', '选择文件', '', 'file']],
+  },
+  {
+    id: 'policy', title: '路由请求体限制', path: '/demo/policy', method: 'POST',
+    intro: '仅这个端点限制 12 字节。默认四个汉字刚好 12 字节，再增加一个字符会收到 413。',
+    fields: [['text', '文本', '你好世界']],
+    request: ({text}) => ['/demo/policy', {method:'POST', body:text}],
+  },
+  {
+    id: 'cancellation', title: '超时与取消通知', path: '/demo/cancellation',
+    intro: '路由时限 200 毫秒。选择超时，服务端发送 503 并通知业务取消定时器，迟到的业务响应不会覆盖它。',
+    fields: [['mode', '处理方式', '正常', ['正常', '超时']]],
+    request: data => ['/demo/cancellation' + query(data)],
+  },
 ];
 
 // 仅给匹配的词元上色，源码和服务端响应始终以纯文本插入。
@@ -146,7 +190,7 @@ function requestFor(example, form) {
   const fields = new FormData(form);
   const data = Object.fromEntries(fields);
   const [url, options = {}] = example.request ? example.request(data) : [example.path];
-  if (example.id === 'upload') {
+  if (example.id === 'upload' || example.id === 'uploadStream') {
     options.method = 'POST';
     options.body = fields;
   }
@@ -197,7 +241,7 @@ function fetchSource(example, form) {
     'const {token} = await login.json();', ''
   );
   if (options.body instanceof FormData) lines.push(
-    "const input = document.querySelector('#upload input[type=file]');",
+    "const input = document.querySelector('#" + example.id + " input[type=file]');",
     "if (!input.files.length) throw new Error('请先选择文件');",
     "if (input.files[0].size > 2 ** 20) throw new Error('文件超过 1 MiB');",
     'const form = new FormData();',
@@ -219,12 +263,12 @@ function fetchSource(example, form) {
       '}'
     );
   } else {
-    if (example.id === 'headers' || example.id === 'middleware' || example.id === 'range') {
+    if (['headers', 'middleware', 'range', 'etag', 'limit', 'timing'].includes(example.id)) {
       lines.push('console.log(Object.fromEntries(response.headers));');
     }
     lines.push(
       "const type = response.headers.get('content-type') || '';",
-      "const data = type.includes('application/json')",
+      "const data = response.status !== 304 && type.includes('application/json')",
       '  ? await response.json()',
       '  : await response.text();',
       'console.log(response.status, data);'
@@ -293,7 +337,7 @@ function setupDemo(form, example) {
       const reason = response.statusText.startsWith('Status ') ? '' : response.statusText;
       status.textContent = (response.status + ' ' + reason).trim();
       status.title = status.textContent;
-      status.classList.toggle('bad', !response.ok);
+      status.classList.toggle('bad', !response.ok && response.status !== 304);
       headers = [...response.headers].map(([k,v]) => k + ': ' + v).join('\n');
       if (example.id === 'stream' && response.ok) {
         body = '';
@@ -326,6 +370,7 @@ function setupDemo(form, example) {
 // 补上独立运行所需的导入和初始化，处理器直接来自正在运行的 Dart 源码。
 function standalone(id, source) {
   const lines = ["import 'dart:io';", "import 'package:el_server/el_server.dart';"];
+  if (id === 'cancellation') lines.unshift("import 'dart:async';");
   if (id === 'jwt') lines.push("import 'package:el_server/auth.dart';");
   if (id === 'range') lines.push("import 'package:el_server/static.dart';");
   if (id === 'storage') lines.push("import 'package:el_storage/el_storage.dart';");

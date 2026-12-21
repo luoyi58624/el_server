@@ -22,4 +22,6 @@ Future<void> main() async {
 - `package:el_server/static.dart`：静态文件服务。
 - `package:el_server/websocket.dart`：WebSocket 路由。
 
+使用主入口即可调用 `csrf()`、`ipRestriction()`、`rateLimit()`、`etag()`、`serverTiming()` 和 `ElCookieSigner`。路由可通过 `ElRouteOptions` 覆盖请求体上限和超时；大文件可使用 `c.req.multipartStream()` 分块读取，业务通过 `c.cancelled` 接收取消通知。
+
 完整安装步骤和 API 用法见[仓库文档](https://github.com/luoyi58624/el_server#readme)，也可运行[交互示例](https://github.com/luoyi58624/el_server/tree/main/example)。

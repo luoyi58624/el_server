@@ -1,5 +1,8 @@
 ## Unreleased
 
+- 新增 CSRF、签名 Cookie、动态 ETag、IP/CIDR 限制、内存限流与 Server-Timing。
+- 支持路由级请求体和超时配置、取消通知及流式 multipart 上传。每个 multipart 部分的头部限制为 16 KiB。
+
 - **破坏性变更**：上下文改用 `ElKey<T>` 与 `c.write/read`，替换字符串键。内置认证改用 `c.basicUsername`、`c.jwtPayload`，自定义 JWT 键改用 `ElKey<Map<String, dynamic>>`。
 - 增加可选的 Zone 请求上下文、应用资源、启动钩子及逆序清理。
 

@@ -39,7 +39,6 @@ ElMiddleware compress({int minSize = 1024}) {
         status == 204 ||
         status == 205 ||
         status == 206 ||
-        status == 304 ||
         h.containsKey('content-encoding') ||
         h.containsKey('content-range') ||
         _tokens(h, 'cache-control').contains('no-transform')) {
@@ -54,14 +53,16 @@ ElMiddleware compress({int minSize = 1024}) {
       return response;
     }
     final length = int.tryParse(h['content-length'] ?? '') ?? response.body.contentLength;
-    if (length != null && (length == 0 || length < minSize)) return response;
+    if (status != 304 && length != null && (length == 0 || length < minSize)) return response;
 
     // 即使本次返回原文，缓存也必须区分不同的 Accept-Encoding。
     final vary = _tokens(h, 'vary');
     if (!vary.contains('*') && !vary.contains('accept-encoding')) {
       h['vary'] = [...h.getAll('vary'), 'Accept-Encoding'].join(', ');
     }
-    if (!acceptsGzip(c.headers) || _tokens(c.headers, 'cache-control').contains('no-transform')) return response;
+    if (status == 304 || !acceptsGzip(c.headers) || _tokens(c.headers, 'cache-control').contains('no-transform')) {
+      return response;
+    }
     h.remove('content-length');
     h['content-encoding'] = 'gzip';
     final tag = h['etag'];

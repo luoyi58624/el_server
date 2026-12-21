@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -9,6 +10,9 @@ import 'headers.dart';
 import 'http_exception.dart';
 
 part 'proxy.dart';
+
+/// 取消仅通知业务停止工作，不能强制中断已执行的 Future。
+enum ElCancelReason { timeout, disconnected }
 
 /// HTTP 请求对象。
 ///
@@ -89,6 +93,19 @@ class ElRequest {
 
   /// 底层 dart:io 的 [HttpRequest]，由 serve() 分发时携带，可用于 WebSocket 升级等
   final HttpRequest? raw;
+
+  Completer<ElCancelReason>? _cancelled;
+  ElCancelReason? _cancelReason;
+
+  /// 请求被取消的原因，正常请求为 null。
+  ElCancelReason? get cancelReason => _cancelReason;
+
+  /// 首次取消时完成。仅在业务需要等待取消时创建 Future。
+  Future<ElCancelReason> get cancelled {
+    final reason = _cancelReason;
+    if (reason != null) return Future.value(reason);
+    return (_cancelled ??= Completer<ElCancelReason>()).future;
+  }
 
   /// 请求路径（不含 query）
   String get path => uri.path;
@@ -173,13 +190,27 @@ class ElRequest {
         headers.add(key, value);
       }
     });
-    return ElRequest(
+    late final ElRequest request;
+    request = ElRequest(
       httpRequest.method,
       Uri.parse('$scheme://$host')
           .replace(path: httpRequest.uri.path, query: httpRequest.uri.hasQuery ? httpRequest.uri.query : null),
-      bodyContent: httpRequest,
+      bodyContent: httpRequest.handleError((Object error, StackTrace stack) {
+        if (error is HttpException || error is SocketException) request.cancel(ElCancelReason.disconnected);
+        Error.throwWithStackTrace(error, stack);
+      }),
       headers: headers,
       raw: httpRequest,
     );
+    return request;
+  }
+}
+
+/// 仅供分发器标记请求取消，重复通知保留第一次的原因。
+extension ElRequestCancellation on ElRequest {
+  void cancel(ElCancelReason reason) {
+    if (_cancelReason != null) return;
+    _cancelReason = reason;
+    _cancelled?.complete(reason);
   }
 }

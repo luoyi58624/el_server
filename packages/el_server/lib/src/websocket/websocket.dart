@@ -13,13 +13,19 @@ extension ElWebSocketRouter on ElRouter {
     String path,
     FutureOr<void> Function(ElContext c, WebSocket socket) onOpen, {
     List<ElMiddleware> middleware = const [],
+    ElRouteOptions? options,
   }) {
-    return get(path, (c) {
-      final request = c.raw;
-      if (request == null || !WebSocketTransformer.isUpgradeRequest(request)) {
-        return c.text('Expected WebSocket upgrade', statusCode: 400);
-      }
-      return ElWebSocketUpgrade((socket) => onOpen(c, socket));
-    }, middleware: middleware);
+    return get(
+      path,
+      (c) {
+        final request = c.raw;
+        if (request == null || !WebSocketTransformer.isUpgradeRequest(request)) {
+          return c.text('Expected WebSocket upgrade', statusCode: 400);
+        }
+        return ElWebSocketUpgrade((socket) => onOpen(c, socket));
+      },
+      middleware: middleware,
+      options: options,
+    );
   }
 }

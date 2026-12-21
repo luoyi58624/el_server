@@ -1,5 +1,23 @@
 part of 'server.dart';
 
+/// 端点级策略，空值继承服务器配置。限制在所有中间件之前生效。
+final class ElRouteOptions {
+  const ElRouteOptions({this.maxBodySize, this.requestTimeout});
+
+  /// 当前路由的完整请求体上限（字节），含 multipart 的头与边界。
+  final int? maxBodySize;
+
+  /// 生成响应的时限，不包含传输响应体的时间。
+  final Duration? requestTimeout;
+
+  void _validate() {
+    if (maxBodySize != null) RangeError.checkNotNegative(maxBodySize!, 'maxBodySize');
+    if (requestTimeout != null && requestTimeout! <= Duration.zero) {
+      throw ArgumentError.value(requestTimeout, 'requestTimeout');
+    }
+  }
+}
+
 /// 路由条目，注册在路由树上的 handler 描述。
 ///
 /// [method] 为 'ALL' 时表示中间件，否则为具体 HTTP 方法。
@@ -12,6 +30,7 @@ class ElRouteEntry {
     required this.handler,
     required this.paramNames,
     this.middleware = const [],
+    this.options,
   });
 
   final List<ElRouter> _owners;
@@ -30,6 +49,9 @@ class ElRouteEntry {
 
   /// 仅当前端点命中时执行的中间件，按注册时的顺序保存。
   final List<ElMiddleware> middleware;
+
+  /// 当前端点的策略；不会覆盖相邻路由或前缀中间件的配置。
+  final ElRouteOptions? options;
 }
 
 /// 独立路由模块。挂载后新增的路由和中间件同步生效，允许挂载到多个前缀。
@@ -51,32 +73,40 @@ class ElRouter {
   /// app.get('/users/:id', (c) => c.json({'id': c.param('id')}));
   /// app.get('/files/*', (c) => c.text('file'));
   /// ```
-  ElRouter get(String path, ElHandler handler, {List<ElMiddleware> middleware = const []}) =>
-      _add('GET', path, handler, middleware);
+  ElRouter get(String path, ElHandler handler, {List<ElMiddleware> middleware = const [], ElRouteOptions? options}) =>
+      _add('GET', path, handler, middleware, options);
 
   /// 注册 POST 路由
-  ElRouter post(String path, ElHandler handler, {List<ElMiddleware> middleware = const []}) =>
-      _add('POST', path, handler, middleware);
+  ElRouter post(String path, ElHandler handler, {List<ElMiddleware> middleware = const [], ElRouteOptions? options}) =>
+      _add('POST', path, handler, middleware, options);
 
   /// 注册 PUT 路由
-  ElRouter put(String path, ElHandler handler, {List<ElMiddleware> middleware = const []}) =>
-      _add('PUT', path, handler, middleware);
+  ElRouter put(String path, ElHandler handler, {List<ElMiddleware> middleware = const [], ElRouteOptions? options}) =>
+      _add('PUT', path, handler, middleware, options);
 
   /// 注册 DELETE 路由
-  ElRouter delete(String path, ElHandler handler, {List<ElMiddleware> middleware = const []}) =>
-      _add('DELETE', path, handler, middleware);
+  ElRouter delete(
+    String path,
+    ElHandler handler, {
+    List<ElMiddleware> middleware = const [],
+    ElRouteOptions? options,
+  }) => _add('DELETE', path, handler, middleware, options);
 
   /// 注册 PATCH 路由
-  ElRouter patch(String path, ElHandler handler, {List<ElMiddleware> middleware = const []}) =>
-      _add('PATCH', path, handler, middleware);
+  ElRouter patch(String path, ElHandler handler, {List<ElMiddleware> middleware = const [], ElRouteOptions? options}) =>
+      _add('PATCH', path, handler, middleware, options);
 
   /// 注册 HEAD 路由（未注册时 HEAD 请求自动降级为 GET）
-  ElRouter head(String path, ElHandler handler, {List<ElMiddleware> middleware = const []}) =>
-      _add('HEAD', path, handler, middleware);
+  ElRouter head(String path, ElHandler handler, {List<ElMiddleware> middleware = const [], ElRouteOptions? options}) =>
+      _add('HEAD', path, handler, middleware, options);
 
   /// 注册 OPTIONS 路由
-  ElRouter options(String path, ElHandler handler, {List<ElMiddleware> middleware = const []}) =>
-      _add('OPTIONS', path, handler, middleware);
+  ElRouter options(
+    String path,
+    ElHandler handler, {
+    List<ElMiddleware> middleware = const [],
+    ElRouteOptions? options,
+  }) => _add('OPTIONS', path, handler, middleware, options);
 
   /// 注册中间件，[path] 为 '*' 时作用于所有请求，否则作用于该路径及其全部子路径
   ///
@@ -118,7 +148,15 @@ class ElRouter {
 
     final pending = _Registration();
     for (final entry in child._routes) {
-      _stage(pending, entry.method, _join(prefix, entry.path), entry.handler, entry.middleware, entry._owners);
+      _stage(
+        pending,
+        entry.method,
+        _join(prefix, entry.path),
+        entry.handler,
+        entry.middleware,
+        entry._owners,
+        entry.options,
+      );
     }
     pending.commit();
     (_children[prefix] ??= []).add(child);
@@ -131,9 +169,24 @@ class ElRouter {
 
   static String _join(String prefix, String path) => path.startsWith('/') ? prefix + path : '$prefix/$path';
 
-  ElRouter _add(String method, String path, Object handler, [List<ElMiddleware> middleware = const []]) {
+  ElRouter _add(
+    String method,
+    String path,
+    Object handler, [
+    List<ElMiddleware> middleware = const [],
+    ElRouteOptions? options,
+  ]) {
+    options?._validate();
     final pending = _Registration();
-    _stage(pending, method, path, handler, middleware.isEmpty ? const [] : List.unmodifiable(middleware), const []);
+    _stage(
+      pending,
+      method,
+      path,
+      handler,
+      middleware.isEmpty ? const [] : List.unmodifiable(middleware),
+      const [],
+      options,
+    );
     pending.commit();
     return this;
   }
@@ -146,6 +199,7 @@ class ElRouter {
     Object handler,
     List<ElMiddleware> middleware,
     List<ElRouter> nested,
+    ElRouteOptions? options,
   ) {
     final node = _matcher.target(method, path);
     if (method != 'ALL' && (node.entries.isNotEmpty || !pending.targets.add(node))) {
@@ -162,6 +216,7 @@ class ElRouter {
           if (segment.startsWith(':') || (segment.startsWith('*') && segment.length > 1)) segment.substring(1),
       ]),
       middleware: middleware,
+      options: options,
     );
     pending.actions.add(() {
       _routes.add(entry);
@@ -172,7 +227,7 @@ class ElRouter {
     });
     _parents.removeWhere((link) => link.router.target == null);
     for (final link in _parents) {
-      link.router.target?._stage(pending, method, _join(link.prefix, path), handler, middleware, owners);
+      link.router.target?._stage(pending, method, _join(link.prefix, path), handler, middleware, owners, options);
     }
   }
 

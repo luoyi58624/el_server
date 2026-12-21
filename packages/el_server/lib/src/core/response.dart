@@ -8,7 +8,7 @@ import 'headers.dart';
 /// HTTP 响应对象，由 [ElServer] 的 handler 返回或经 [ElContext] 的响应方法创建。
 class ElResponse {
   ElResponse._(
-    this.statusCode, {
+    this._statusCode, {
     Object? bodyContent,
     Map<String, String>? headers,
     String? contentType,
@@ -22,7 +22,8 @@ class ElResponse {
   }
 
   /// HTTP 状态码
-  final int statusCode;
+  int get statusCode => _statusCode;
+  int _statusCode;
 
   /// 响应头
   final ElHeaders headers;
@@ -103,6 +104,23 @@ class ElResponse {
 
 /// 仅供传输中间件使用。保留原响应及多值头，避免重新合并上下文中的 Cookie。
 extension ElResponseEncoding on ElResponse {
+  /// 仅对已知长度的内存正文使用。恢复一次性读取语义，不复制正文。
+  Future<List<int>> bufferedBytes() async {
+    if (body.contentLength == 0) return const [];
+    final bytes = await read().single;
+    _body = ElBody(bytes, body.encoding);
+    return bytes;
+  }
+
+  /// 保留缓存和多值头，不触发上下文再次合并 Cookie。
+  void notModified() {
+    _statusCode = 304;
+    _body = ElBody(null);
+    headers.remove('content-length');
+    headers.remove('transfer-encoding');
+    headers.remove('content-encoding');
+  }
+
   void encodeBody(StreamTransformer<List<int>, List<int>> encoder) {
     _body = ElBody(read().transform(encoder));
   }

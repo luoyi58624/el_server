@@ -63,6 +63,12 @@ class ElContext {
   bool get timedOut => _timedOut;
   bool _timedOut = false;
 
+  /// 在异步任务产生副作用前检查是否超时或已断连。
+  bool get isCancelled => request.cancelReason != null;
+
+  /// 取消通知。可配合 Future.any 或 then 释放本次请求的订阅、定时器等。
+  Future<ElCancelReason> get cancelled => request.cancelled;
+
   /// 最近一层返回的响应，供 await next() 之后的日志等逻辑读取。
   ElResponse? get response => _response;
   ElResponse? _response;
@@ -175,6 +181,7 @@ extension ElContextDispatch on ElContext {
     error = ElHttpException(503, 'Request processing timed out');
     final response = recordResponse(ElResponse.text('Service Unavailable', statusCode: 503));
     _timedOut = true;
+    request.cancel(ElCancelReason.timeout);
     return response;
   }
 

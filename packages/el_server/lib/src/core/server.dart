@@ -100,7 +100,7 @@ class ElServer extends ElRouter {
     try {
       request.resolveProxy(trustProxy);
       final pending = _compose(match?.entries ?? const [], context);
-      final limit = requestTimeout;
+      final limit = match?.entries.last.options?.requestTimeout ?? requestTimeout;
       return await (limit == null ? pending : pending.timeout(limit, onTimeout: context.expire));
     } catch (error, stack) {
       el.w(error, title: 'ElServer Error', stackTrace: stack);
@@ -174,6 +174,7 @@ class ElServer extends ElRouter {
 
     Future<ElResponse> dispatch(int i) async {
       if (context.timedOut) return context.response!;
+      if (context.isCancelled) return ElResponse.body(null, statusCode: 499);
       if (i <= index) throw StateError('ElServer Error: next() 被多次调用');
       index = i;
 
@@ -182,7 +183,9 @@ class ElServer extends ElRouter {
       try {
         if (i == 0) {
           final req = context.req;
-          final limit = req.mediaType == 'multipart/form-data' ? maxMultipartSize : maxBodySize;
+          final limit =
+              (entries.isEmpty ? null : entries.last.options?.maxBodySize) ??
+              (req.mediaType == 'multipart/form-data' ? maxMultipartSize : maxBodySize);
           final length = req.headers['content-length'];
           final declaredLength = req.raw?.contentLength ?? (length == null ? null : int.tryParse(length));
           req.body.restrictTo(limit, declaredLength: declaredLength);
@@ -207,6 +210,7 @@ class ElServer extends ElRouter {
         }
       } catch (error, stack) {
         if (context.timedOut) return context.response!;
+        if (context.isCancelled) return ElResponse.body(null, statusCode: 499);
         response = await _handleError(error, stack, context, owners);
       }
       return context.recordResponse(response);
@@ -238,12 +242,24 @@ class ElServer extends ElRouter {
 
   Future<void> _onRequest(HttpRequest httpRequest, bool secure, ElHttpServer running) async {
     final httpResponse = httpRequest.response;
+    ElRequest? active;
     try {
-      final response = await handle(ElRequest.fromHttp(httpRequest, secure: secure));
+      final request = ElRequest.fromHttp(httpRequest, secure: secure);
+      active = request;
+      // 未主动 close 或移交 WebSocket 时，传输层提前结束视为客户端断开。
+      unawaited(
+        httpResponse.done.then<void>(
+          (_) => active?.cancel(ElCancelReason.disconnected),
+          onError: (Object _) => request.cancel(ElCancelReason.disconnected),
+        ),
+      );
+      final response = await handle(request);
+      if (request.cancelReason == ElCancelReason.disconnected) return;
       for (final key in response.headers.keys) {
         httpResponse.headers.set(key, response.headers.getAll(key));
       }
       if (response is ElWebSocketUpgrade) {
+        active = null;
         final socket = await WebSocketTransformer.upgrade(httpRequest);
         running._attach(socket, response);
         return;
@@ -258,10 +274,28 @@ class ElServer extends ElRouter {
       if (noBody) {
         httpResponse.headers.chunkedTransferEncoding = false;
       } else if (httpRequest.method != 'HEAD') {
-        await httpResponse.addStream(response.read());
+        if (response.body.contentLength == null) {
+          // dart:io 断连时可能只取消上游订阅，addStream 本身仍正常完成。
+          var ended = false;
+          final stream = response.read().transform(
+            StreamTransformer<List<int>, List<int>>.fromHandlers(
+              handleDone: (sink) {
+                ended = true;
+                sink.close();
+              },
+            ),
+          );
+          await httpResponse.addStream(stream);
+          if (!ended) request.cancel(ElCancelReason.disconnected);
+        } else {
+          await httpResponse.addStream(response.read());
+        }
       }
+      active = null;
       await httpResponse.close();
     } catch (error, stack) {
+      if (error is SocketException || error is HttpException) active?.cancel(ElCancelReason.disconnected);
+      active = null;
       el.w(error, title: 'ElServer 请求处理失败', stackTrace: stack);
       try {
         httpResponse.statusCode = 500;

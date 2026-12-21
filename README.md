@@ -84,7 +84,7 @@ dart pub get
 dart run bin/main.dart
 ```
 
-- 打开 [交互示例](http://127.0.0.1:8080/)：右侧目录可定位 18 个示例，修改参数后发送真实请求，查看状态码、耗时、响应头和响应体。手机端从顶部打开目录。
+- 打开 [交互示例](http://127.0.0.1:8080/)：右侧目录可定位 27 个示例，修改参数后发送真实请求，查看状态码、耗时、响应头和响应体。手机端从顶部打开目录。
 - 每节可切换「Dart」与「Fetch」。Fetch 代码随输入更新，可直接复制到示例页控制台运行。上传示例需先选文件，JWT 示例会在运行时登录，不复制实际令牌。
 - 入门示例默认展示完整代码，其余示例展示 [demos.dart](example/bin/demos.dart) 中的实际路由。点击「完整示例」再复制，可在 example 下另存为 `bin/sample.dart`，运行 `dart run bin/sample.dart`，独立监听 8081。修改路由后重启示例服务以刷新代码。
 - [调试台](http://127.0.0.1:8080/dashboard.html) 保留请求测试器、用户分页和文件上传。演示账号为 `admin` / `123456`，仅供本机开发；示例默认使用回环地址，端口可通过 `PORT` 指定。
@@ -152,6 +152,30 @@ app.use(bearerAuth(verify: (token, c) async {
   return true;
 }), path: '/private');
 ```
+
+### 访问控制、限流与计时
+
+```dart
+app.use(serverTiming());
+app.use(ipRestriction(allow: ['127.0.0.0/8', '::1'], deny: ['127.0.0.2']), path: '/admin');
+app.use(rateLimit(limit: 60, duration: const Duration(minutes: 1)), path: '/api');
+app.use(csrf(), path: '/account');
+```
+
+- `csrf()` 对 GET、HEAD、OPTIONS 之外的方法验证 Origin，只有缺失时才回退到 Referer。默认按直连 URI 同源比较，缺少可信来源返回 403。反向代理或独立前端可用 `csrf(origins: ['https://ui.example.com'])` 显式指定允许的来源（替代默认值）。仅在适用的浏览器端点上启用，非浏览器客户端可能不发送这两个头。参见 [OWASP 来源检查建议](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html)。
+- `ipRestriction` 支持单个地址或 CIDR；先拒绝 deny，再判断非空 allow。与默认限流键一样，使用可信代理处理后的 `c.req.ip`，不会自行信任转发头。IP 缺失时访问控制拒绝，限流则共用一个桶。
+- `rateLimit` 在每个键首次访问时开始计时，固定窗口内超限返回 429 和 Retry-After（秒），剩余次数见 X-RateLimit-Remaining。可通过 `key: (c) => ...` 使用已验证的用户 ID，默认最多 10000 个活动键，达到上限时拒绝新键。**计数仅属于当前中间件实例**，跨 isolate 或多进程的统一限流需要外部服务。
+- `serverTiming()` 在 Server-Timing 中追加处理耗时，不包含响应传输。可用 `name` 区分不同中间件层级。
+
+### 动态响应缓存
+
+```dart
+app.use(compress(), path: '/catalog');
+app.use(etag(), path: '/catalog');
+app.get('/catalog', (c) => c.json({'version': 1}));
+```
+
+先注册压缩，再注册 ETag，这样先对原文生成标签，再协商 gzip。`etag()` 只处理 GET/HEAD 的 200 内存响应，保留现有标签，不缓存业务结果，也不预读下载或 SSE。If-None-Match 弱匹配时返回无正文的 304。静态文件继续使用自身的缓存策略。
 
 ## SSE 与 WebSocket
 
@@ -268,7 +292,30 @@ final app = ElServer(maxBodySize: 2 << 20, maxMultipartSize: 16 << 20);
 长度已知且超限时在分发前拒绝；未知长度在读取过程中逐块计数，超限立即停止。
 限制适用于框架请求体（包括 c.req.body.read()），直接读取 c.raw 不经过该限制。
 multipart 的 maxTotalSize 只会收紧上限，按完整请求计算，包含边界和头。
-通过总量检查的内容仍在内存中解析，maxFileSize 在拆分文件时检查。
+`multipart()` 仍返回完整的内存表单；大文件请使用 `multipartStream()`，两者按块检查单个文件的 maxFileSize，每个部分的头部上限为 16 KiB。
+
+### 路由配置、流式上传与取消
+
+```dart
+app.post('/upload', (c) async {
+  var bytes = 0;
+  await for (final part in c.req.multipartStream(maxFileSize: 100 << 20)) {
+    if (part.filename == null) continue;
+    await for (final chunk in part.read()) {
+      bytes += chunk.length;
+    }
+  }
+  return c.json({'bytes': bytes});
+}, options: const ElRouteOptions(
+  maxBodySize: 101 << 20,
+  requestTimeout: Duration(minutes: 2),
+));
+```
+
+- 路由配置在前置中间件之前生效；未指定的项继承服务端配置。路由的 maxBodySize 替代当前请求适用的普通或 multipart 上限，包含分隔符和头。其他端点不受影响。
+- 按顺序完整消费各部分，跳过的部分会自动排空。可用 `await part.text()` 解码小字段，或 `await part.saveTo(path)` 写入新文件。不要直接把客户端文件名当成落盘路径。单个文件失败会清理半成品；整个批次的回滚见 [调试台上传处理器](example/bin/main.dart)。
+- `c.isCancelled` 可在异步操作后检查；`await c.cancelled` 仅在取消时完成，原因是 `ElCancelReason.timeout` 或 `disconnected`。正常完成不会触发。可用 `Future.any` 与业务任务竞速，并主动清理订阅或定时器。
+- 超时响应仍为 503。断连依赖 dart:io 的读写信号：上传中断、响应流被取消时可以通知业务；处理器尚未读写时不保证立即发现断连。取消不会强制终止 Dart Future。
 
 非法 UTF-8、JSON 语法错误或顶层类型不符默认返回 400，超限返回 413，媒体类型不符返回 415。
 json() 接受 application/json、+json 及未指定 Content-Type 的请求。
@@ -289,6 +336,19 @@ app.get('/settings', (c) {
   return response;
 });
 ```
+
+签名 Cookie 使用独立的高熵密钥（至少 32 字节），不传递明文密钥给客户端：
+
+```dart
+final signer = ElCookieSigner(Platform.environment['COOKIE_SECRET']!);
+app.get('/theme', (c) {
+  final theme = signer.read(c.req, 'theme') ?? 'light';
+  c.cookie(signer.sign('theme', theme)..httpOnly = true);
+  return c.text(theme);
+});
+```
+
+签名同时绑定名称和值，缺失、重名或校验失败时返回 null。签名不是加密，不提供过期校验或防重放；有效期和注销应由应用管理。
 
 ## 中间件
 
