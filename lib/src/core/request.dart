@@ -128,9 +128,12 @@ class ElRequest {
   }
 
   /// 解析 JSON 对象。格式错误或顶层类型不符返回 400，显式声明非 JSON 类型返回 415。
-  Future<Map<String, dynamic>> json() async {
+  ///
+  /// 字段静态类型为 `Object?`，可用 `data['id'].toIntOrNull()` 等扩展按需转换。
+  /// 不自动转换字段或检查必填项。需要数组或标量时使用 [jsonOf]。
+  Future<Map<String, Object?>> json() async {
     final data = await _decodeJson();
-    if (data is! Map<String, dynamic>) throw ElHttpException(400, 'Expected JSON object');
+    if (data is! Map<String, Object?>) throw ElHttpException(400, 'Expected JSON object');
     return data;
   }
 
@@ -141,22 +144,20 @@ class ElRequest {
   ///   ```dart
   ///   final user = await c.req.jsonOf<User>(fromJson: (json) => User.fromJson(json));
   ///   ```
-  /// - [serialize]：ElSerialize 转换器（如 ElDateTimeSerialize）：
+  /// - [serialize]：ElSerialize 转换器。转换器返回 null 且 T 非空时返回 400：
   ///   ```dart
   ///   final time = await c.req.jsonOf<DateTime>(serialize: const ElDateTimeSerialize());
   ///   ```
   /// - 都不传：直接转换为 Map / List / 基础类型：
   ///   ```dart
-  ///   final data = await c.req.jsonOf<Map<String, dynamic>>();
+  ///   final data = await c.req.jsonOf<List<Object?>>();
   ///   ```
   Future<T> jsonOf<T>({T Function(dynamic json)? fromJson, ElSerialize<T>? serialize}) async {
     final data = await _decodeJson();
     if (fromJson != null) return fromJson(data);
-    if (serialize != null) {
-      return serialize.deserialize(data is String ? data : jsonEncode(data)) as T;
-    }
-    if (data is! T) throw ElHttpException(400, 'Unexpected JSON type');
-    return data;
+    final value = serialize == null ? data : serialize.deserialize(data is String ? data : jsonEncode(data));
+    if (value is! T) throw ElHttpException(400, 'Unexpected JSON type');
+    return value;
   }
 
   /// 从 dart:io 的 [HttpRequest] 转换。由监听器明确告知是否启用 TLS，不根据端口推断。

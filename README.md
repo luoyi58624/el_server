@@ -9,22 +9,13 @@
 
 ## 本地开发
 
-在 el_log 发布前，请将 el_log 与 el_server 放在同一级目录。在本项目根目录新建 `pubspec_overrides.yaml`：
-
-```yaml
-dependency_overrides:
-  el_log:
-    path: ../el_log
-```
-
-示例是独立包，在 `example/pubspec_overrides.yaml` 中使用相同配置，路径改为 `../../el_log`。这两个本地文件不提交。
-
 ```sh
-dart pub get
-dart run melos run check
-cd example
-dart run bin/main.dart
+dart pub get --no-example
+dart analyze lib test benchmark --fatal-infos
+dart test
 ```
+
+示例工程仍依赖旧版 `el_storage`，待其兼容 `el_dart 1.0.0` 后再升级。当前只解析主包依赖。
 
 [HTTP 性能测试与复现步骤](benchmark/README.md)：使用 oha 对比不同运行时、多 isolate 和大路由表。
 
@@ -116,6 +107,33 @@ app.get('/search', (c) async {
 - `c.req.json()` / `c.req.text()`：读取请求体（一次性）
 - `c.method` / `c.path` / `c.query` / `c.headers`：请求信息
 - `c.raw`：底层 `HttpRequest`（WebSocket 升级等）
+
+### 字段转换与校验
+
+`await c.req.json()` 返回 `Map<String, Object?>`，不改写字段值。只需导入 `package:el_server/el_server.dart`，
+就能使用从 `el_dart` 导出的 `ElDartConvertExt`，按需转换 JSON、路径、查询参数或表单字段。
+
+```dart
+app.post('/users/:id', (c) async {
+  final id = c.param('id').toIntOrNull();
+  if (id == null || id <= 0) throw ElHttpException(400, '无效的用户 ID');
+
+  final data = await c.req.json();
+  final active = data['active'].toBoolOrNull();
+  if (active == null) throw ElHttpException(400, '请提供有效的 active');
+
+  final notify = c.query['notify'].toBoolOrNull() ?? false;
+  return c.json({'id': id, 'active': active, 'notify': notify});
+});
+```
+
+缺失、null 或无法转换时，以上转换方法返回 null，由业务决定是否接受默认值。转换不等同于严格校验，
+例如数值 `1.9` 转整数会截断为 `1`；只接受 JSON 整数时用 `value is int`。
+迁移旧代码时，避免将结果显式声明为 `Map<String, dynamic>`，否则字段会丢失扩展方法的静态解析。
+
+数组和标量可用 `jsonOf<List<Object?>>()`、`jsonOf<int>()` 等读取，不隐式转换类型。
+使用 `jsonOf<T>(serialize: ...)` 时，转换器返回 null 且 T 不可空则返回 400。
+请求体只能读取一次，`json()` 和 `jsonOf<T>()` 二选一。
 
 ### 请求体限制
 

@@ -14,6 +14,44 @@ class _User {
 }
 
 void main() {
+  test('json 字段、路径和查询参数可直接转换，字段校验由业务决定', () async {
+    final app = ElServer()
+      ..post('/users/:id', (c) async {
+        final data = await c.req.json();
+        final age = data['age'].toIntOrNull();
+        if (age == null) throw ElHttpException(400, 'age is required');
+        return c.json({
+          'id': c.param('id').toIntOrNull(),
+          'age': age,
+          'active': data['active'].toBoolOrNull(),
+          'price': data['price'].toDoubleOrNull(),
+          'page': c.query['page'].toIntOrNull() ?? 1,
+        });
+      });
+    final res = await app.request('/users/42', method: 'POST', body: '{"age":"0","active":"false","price":"1.5"}');
+    expect(await res.readAsString(), '{"id":42,"age":0,"active":false,"price":1.5,"page":1}');
+    for (final body in ['{}', '{"age":null}', '{"age":"bad"}']) {
+      final error = await app.request('/users/42', method: 'POST', body: body);
+      expect(error.statusCode, 400);
+      expect(await error.readAsString(), 'age is required');
+    }
+  });
+
+  test('json 不隐式转换原始字段或嵌套数据', () async {
+    final req = ElRequest('POST', Uri.parse('/'), bodyContent: '{"id":"42","extra":{"a":true},"items":[1,null]}');
+    final data = await req.json();
+    expect(data['id'], '42');
+    expect(data['extra'], {'a': true});
+    expect(data['items'], [1, null]);
+    expect(data['items'].toIntOrNull(), isNull);
+    expect(data['missing'].toIntOrNull(), isNull);
+  });
+
+  test('ElSerialize 允许可空类型返回 null', () async {
+    final req = ElRequest('POST', Uri.parse('/'), bodyContent: '"invalid-time"');
+    expect(await req.jsonOf<DateTime?>(serialize: const ElDateTimeSerialize()), isNull);
+  });
+
   test('json<Map> 直接转换', () async {
     final app = ElServer()
       ..post('/echo', (c) async {
@@ -52,6 +90,17 @@ void main() {
       });
     final res = await app.request('/echo', method: 'POST', body: '1000000');
     expect(await res.readAsString(), contains('1000000'));
+  });
+
+  test('ElSerialize 无法解析非空类型时返回 400，不暴露原始值', () async {
+    final app = ElServer()
+      ..post('/time', (c) async {
+        final time = await c.req.jsonOf<DateTime>(serialize: const ElDateTimeSerialize());
+        return c.text(time.toIso8601String());
+      });
+    final res = await app.request('/time', method: 'POST', body: '"invalid-time"');
+    expect(res.statusCode, 400);
+    expect(await res.readAsString(), isNot(contains('invalid-time')));
   });
 
   test('body 非法 JSON 返回 400', () async {

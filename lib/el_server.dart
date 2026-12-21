@@ -1,5 +1,7 @@
 library;
 
+export 'package:el_dart/extensions.dart' show ElDartConvertExt;
+
 export 'src/core/server.dart';
 export 'src/core/handler.dart';
 export 'src/core/headers.dart';

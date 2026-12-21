@@ -9,7 +9,7 @@
 `routes` 另需 Node.js 和 npm；`hello` 和 `all` 还需 Bun 和 JDK 17（含 javac）。脚本在 .temp 的临时子目录编译 AOT，按需安装 Express 5.3.0，退出时清理构建产物。
 
 ```sh
-dart pub get
+dart pub get --no-example
 python -m pip install psutil
 python benchmark/run.py hello
 python benchmark/run.py routes

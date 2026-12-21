@@ -7,9 +7,10 @@ environment:
   sdk: ^3.14.0
 
 dependencies:
-  el_annotation: ^0.0.1
-  el_log: ^0.0.1
   crypto: ^3.0.7
+  el_annotation: ^1.0.0
+  el_dart: ^1.0.0
+  el_log: ^1.0.0
   mime: ^2.0.0
   path: ^1.9.1
 
