@@ -316,6 +316,7 @@ abstract final class Demos {
       '/demo/catalog/:id',
       ElOpenApi.operation(
         summary: '查询商品',
+        description: '输入商品 ID，设置 `detail=true` 时一并返回价格。',
         tags: ['商品'],
         params: productId,
         query: v.object({'detail': v.bool().optional()}),
@@ -323,6 +324,7 @@ abstract final class Demos {
           200: ElApiResponse(
             '商品信息',
             schema: v.object({'id': v.int(), 'name': v.string(), 'price': v.number().optional()}),
+            example: {'id': 42, 'name': '咖啡', 'price': 18},
           ),
         },
         handler: (c, input) =>
@@ -332,6 +334,7 @@ abstract final class Demos {
     final docs = ElOpenApi(
       title: '商品 API',
       version: '1.0.0',
+      description: '点击接口旁的 **Test** 即可在线调试。示例数据不会写入数据库。',
       include: (route) => route.path == '/demo/catalog' || route.path.startsWith('/demo/catalog/'),
     );
     docs.mount(app); // GET /openapi.json 和 /docs
@@ -345,7 +348,9 @@ abstract final class Demos {
         description: '校验并返回商品，不保存到数据库。',
         tags: ['商品'],
         json: product,
-        responses: {200: ElApiResponse('预览成功', schema: product)},
+        responses: {
+          200: ElApiResponse('预览成功', schema: product, example: {'name': '拿铁', 'price': 24}),
+        },
         handler: (c, input) => c.json(input.body),
       ),
     );

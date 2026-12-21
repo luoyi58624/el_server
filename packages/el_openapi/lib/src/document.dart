@@ -147,12 +147,12 @@ final class ElOpenApi {
   };
 
   /// 挂载文档入口，默认 /openapi.json 和 /docs。uiPath 为 null 时只提供 JSON。
-  /// middleware 同时保护两个入口；应用启动后新注册的路由也会出现在文档中。
+  /// assets 指向 Scalar standalone.js 所在目录。middleware 同时保护两个入口。
   void mount(
     ElServer app, {
     String jsonPath = '/openapi.json',
     String? uiPath = '/docs',
-    String assets = 'https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.36.0',
+    String assets = 'https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.89.0/dist/browser',
     List<ElMiddleware> middleware = const [],
   }) {
     for (final path in [jsonPath, ?uiPath]) {
@@ -174,7 +174,7 @@ final class ElOpenApi {
 
     register(jsonPath, (c) => c.json(generate(app)));
     if (uiPath != null) {
-      final html = _swaggerHtml(title, jsonPath, assets);
+      final html = _scalarHtml(title, jsonPath, assets);
       register(uiPath, (c) => c.html(html));
     }
     app.route('/', docs);

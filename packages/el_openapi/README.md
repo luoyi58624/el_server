@@ -1,6 +1,6 @@
 # el_openapi
 
-从 [el_server](../el_server) 的实际路由表生成 OpenAPI 3.1 文档，支持 Swagger UI 和离线导出。
+从 [el_server](../el_server) 的实际路由表生成 OpenAPI 3.1 文档，支持 Scalar 在线调试和离线导出。
 可选用 [el_validator](../el_validator) 的规则同时描述并校验请求，不需要代码生成器。
 
 ## 安装与上手
@@ -40,11 +40,11 @@ Future<void> main() async {
 }
 ```
 
-访问 [Swagger UI](http://127.0.0.1:8081/docs) 或 [JSON 文档](http://127.0.0.1:8081/openapi.json)。
-在 Swagger UI 中展开 POST，点击 **Try it out**，修改请求体后点击 **Execute**。价格小于 0 时返回 422。
+访问 [Scalar 接口文档](http://127.0.0.1:8081/docs) 或 [JSON 文档](http://127.0.0.1:8081/openapi.json)。
+在 Scalar 中找到 POST，点击 **Test**，修改请求体后点击 **Send**。价格小于 0 时返回 422。
 
 也可以直接在仓库的 `example` 下运行 `dart run bin/main.dart`，打开
-[Dart 与 Fetch 演示](http://127.0.0.1:8080/#openApi) 或 [Swagger UI](http://127.0.0.1:8080/docs)。
+[Dart 与 Fetch 演示](http://127.0.0.1:8080/#openApi) 或 [Scalar 接口文档](http://127.0.0.1:8080/docs)。
 
 ## 自动发现和校验
 
@@ -80,5 +80,5 @@ docs.mount(app, jsonPath: '/spec.json', uiPath: '/reference');
 - 默认收录全部普通端点，跳过中间件、文档入口和多段通配符。动态挂载和后续新增的路由会在下次读取时生效。WebSocket 升级端点在路由表中也是 GET，请通过 `include` 排除。
 - 同一模板的参数名必须一致，如 GET 和 POST 应统一使用 `/users/:id`；显式填写的 `operationId` 必须唯一。多前缀复用处理器时可不填写。
 - `bearer: true` 仅在文档中声明 Bearer 认证，不会验证令牌。请在业务路由上配置认证中间件。文档自身可用 `mount(..., middleware: [...])` 同时保护两个入口。
-- `uiPath: null` 只提供 JSON。默认从 jsDelivr 加载固定版本 Swagger UI，关闭在线文档验证。离线环境可将 `swagger-ui.css` 和 `swagger-ui-bundle.js` 放到静态目录，设置 `assets: '/vendor/swagger'`。
+- `uiPath: null` 只提供 JSON。默认使用固定版本的 Scalar，关闭遥测和远程字体。离线环境可将 [standalone.js](https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.89.0/dist/browser/standalone.js) 放到静态目录，设置 `assets: '/vendor/scalar'`。若之前使用自托管的 Swagger UI，请同步替换资源。
 - 若不需要在线入口，无需调用 `mount`。在路由注册完成后用 `jsonEncode(docs.generate(app))` 导出即可（导入 `dart:convert`）。

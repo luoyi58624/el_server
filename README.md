@@ -85,7 +85,7 @@ dart run bin/main.dart
 ```
 
 - 打开 [交互示例](http://127.0.0.1:8080/)：右侧目录可定位 32 个示例，修改参数后发送真实请求，查看状态码、耗时、响应头和响应体。手机端从顶部打开目录。
-- [Swagger UI](http://127.0.0.1:8080/docs) 可直接调试商品查询和预览接口；[OpenAPI JSON](http://127.0.0.1:8080/openapi.json) 只收录商品示例，不包含调试台接口。
+- [Scalar 接口文档](http://127.0.0.1:8080/docs) 可直接调试商品查询和预览接口；[OpenAPI JSON](http://127.0.0.1:8080/openapi.json) 只收录商品示例，不包含调试台接口。
 - 每节可切换「Dart」与「Fetch」。Fetch 代码随输入更新，可直接复制到示例页控制台运行。上传示例需先选文件，JWT 示例会在运行时登录，不复制实际令牌。
 - 入门示例默认展示完整代码，其余示例展示 [demos.dart](example/bin/demos.dart) 中的实际路由。点击「完整示例」再复制，可在 example 下另存为 `bin/sample.dart`，运行 `dart run bin/sample.dart`，独立监听 8081。修改路由后重启示例服务以刷新代码。
 - [调试台](http://127.0.0.1:8080/dashboard.html) 保留请求测试器、用户分页和文件上传。演示账号为 `admin` / `123456`，仅供本机开发；示例默认使用回环地址，端口可通过 `PORT` 指定。
@@ -100,7 +100,7 @@ dart run bin/main.dart
 | 包 | 用途 |
 | --- | --- |
 | [el_server](packages/el_server) | HTTP 框架，原有导入路径保持不变 |
-| [el_openapi](packages/el_openapi) | OpenAPI 3.1、Swagger UI，与 el_validator 共享校验规则 |
+| [el_openapi](packages/el_openapi) | OpenAPI 3.1、Scalar 在线调试，与 el_validator 共享校验规则 |
 | [el_validator](packages/el_validator) | 请求参数校验、类型映射、结构化错误与 JSON Schema |
 | [el_session](packages/el_session) | 会话管理（预留） |
 

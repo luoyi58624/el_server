@@ -6,15 +6,17 @@ void main() {
   final docs = ElOpenApi(title: '<品类> & API', version: '1');
   test('custom paths, escaped title and locally hosted assets', () async {
     final app = ElServer();
-    docs.mount(app, jsonPath: '/v1/spec.json', uiPath: '/help', assets: '/vendor/swagger/');
+    docs.mount(app, jsonPath: '/v1/spec.json', uiPath: '/help', assets: '/vendor/scalar/');
     final res = await app.request('/help');
     expect(res.statusCode, 200);
     expect(res.headers['content-type'], startsWith('text/html'));
     final html = await res.readAsString();
     expect(html, contains('&lt;品类&gt; &amp; API'));
     expect(html, contains('href="/v1/spec.json"'));
-    expect(html, contains('src="/vendor/swagger/swagger-ui-bundle.js"'));
-    expect(html, contains('validatorUrl: null'));
+    expect(html, contains('src="/vendor/scalar/standalone.js"'));
+    expect(html, contains('Scalar.createApiReference'));
+    expect(html, contains('withDefaultFonts: false'));
+    expect(html, contains('telemetry: false'));
     expect(html, isNot(contains('cdn.jsdelivr.net')));
     expect((await app.request('/v1/spec.json')).statusCode, 200);
     expect((await app.request('/docs')).statusCode, 404);

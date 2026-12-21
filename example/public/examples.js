@@ -168,12 +168,12 @@ const samples = [
     request: ({client, ...data}) => ['/demo/validate/preferences', {method: 'POST', headers: {'X-Client': client}, body: new URLSearchParams(data)}],
   },
   {
-    id: 'openApi', title: 'OpenAPI 与 Swagger UI', path: '/openapi.json',
-    intro: '发送请求查看 OpenAPI 3.1 文档，或打开 Swagger UI，在查询商品接口中点 Try it out，填写 id 为 42，detail 选 true，再点 Execute。',
+    id: 'openApi', title: 'OpenAPI 与 Scalar', path: '/openapi.json',
+    intro: '发送请求查看 OpenAPI 3.1 文档，或打开 Scalar，点击「查询商品」旁的 Test，在 Variables 中填写 id 为 42，点击 Send。',
   },
   {
     id: 'openApiBody', title: '共享校验规则与接口文档', path: '/demo/catalog', method: 'POST',
-    intro: '商品规则只写一次，同时用于请求校验、请求体文档与响应说明。将价格改成负数，查看 422 错误，再对照 Swagger UI 中的 minimum。',
+    intro: '商品规则只写一次，同时用于请求校验、请求体文档与响应说明。将价格改成负数，查看 422 错误，再对照 Scalar 中的价格下限。',
     fields: [['body', '商品 · application/json', JSON.stringify({name: '咖啡', price: 18}, null, 2), 'textarea']],
     request: ({body}) => ['/demo/catalog', json(body)],
   },
@@ -465,7 +465,7 @@ function addExample(example, i, source) {
     link.href = '/docs';
     link.target = '_blank';
     link.rel = 'noopener';
-    link.textContent = '打开 Swagger UI ↗';
+    link.textContent = '打开 Scalar 接口文档 ↗';
     $('.description', section).append(' ', link);
   }
   const method = $('.endpoint b', section);
