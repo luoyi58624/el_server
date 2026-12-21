@@ -4,9 +4,13 @@ import 'dart:io';
 import 'package:el_server/el_server.dart';
 import 'package:el_storage/el_storage.dart';
 
+import 'hello.dart' show hello;
+
 /// 首页直接展示这里注册的处理器。标记到下一个空行之间为可复制的片段。
 abstract final class Demos {
   static void register(ElServer app, ElStorage store, String jwtSecret) {
+    app.get('/hello', hello);
+
     // demo: path
     app.get('/demo/users/:id', (c) {
       final id = c.param('id').toIntOrNull();
@@ -143,7 +147,9 @@ abstract final class Demos {
 
   static Map<String, String> _snippets() {
     final source = File.fromUri(Platform.script.resolve('demos.dart')).readAsLinesSync();
-    final snippets = <String, String>{};
+    final snippets = <String, String>{
+      'hello': File.fromUri(Platform.script.resolve('hello.dart')).readAsStringSync().trimRight(),
+    };
     const marker = '    // demo: ';
     for (var i = 0; i < source.length; i++) {
       if (!source[i].startsWith(marker)) continue;

@@ -42,6 +42,27 @@ h1,h2,p,pre { margin:0 }
 h1 { font-size:clamp(30px,2.8vw,40px); line-height:1.35; font-weight:700; letter-spacing:-1px }
 p { color:var(--muted) }
 .intro p { margin-top:12px; font-size:16px; max-width:590px }
+#start a:not(.number),.run-hello a { color:var(--accent); text-decoration:underline; text-underline-offset:3px }
+p code { display:inline-block; max-width:100%; overflow-wrap:anywhere; line-height:1.5; padding:2px 5px; border-radius:4px; background:var(--soft); color:var(--text); font-size:.94em }
+.install { border:1px solid var(--line); border-radius:12px; overflow:hidden }
+.install .toolbar { justify-content:flex-start; gap:22px }
+.install .toolbar [aria-pressed] { font-size:14px; height:100%; border-bottom:2px solid transparent }
+.install .toolbar [aria-pressed=true] { color:var(--accent); border-color:var(--accent); font-weight:600 }
+.install .copy { margin-left:auto }
+.install p,.run-hello p { font-size:14px; line-height:1.9; overflow-wrap:anywhere }
+.install p { margin:12px 20px }
+.install pre,.command { padding:13px 18px; border-radius:8px; background:var(--soft); font-size:14px; line-height:1.9; white-space:pre-wrap; overflow-wrap:anywhere }
+.install pre { margin:0 18px }
+.command { display:flex; gap:8px; align-items:center; justify-content:space-between; margin:16px 0 10px }
+.command button { color:var(--muted); font-size:12px }
+.command button:hover { color:var(--accent) }
+@media (max-width:500px) {
+  .install .toolbar { gap:12px }
+  .install .toolbar [aria-pressed] { font-size:13px }
+  .install p,.install pre { margin:10px 12px }
+  .command,.install pre { font-size:13px; padding:10px }
+  .install .copy svg,.command svg { display:none }
+}
 section { scroll-margin-top:67px; padding:37px 0 44px; border-bottom:1px solid var(--line) }
 .heading { gap:12px; flex-wrap:wrap }
 .number { background:var(--tint); color:var(--accent); font:600 15px var(--mono); padding:6px; border-radius:7px }

@@ -7,12 +7,54 @@
 - **上下文一体化**：请求读取、参数解析、响应生成都收敛在 `ElContext`
 - **零 HTTP 依赖测试**：`handle()` / `request()` 直接跑完整请求链路，无需起端口
 
-## 本地开发
+## 安装与上手
+
+需要 [Dart SDK](https://dart.dev/get-dart) 3.14 或以上的 3.x 版本，可用 `dart --version` 检查。
+
+### 1. 创建项目，添加本地依赖
+
+在 `el_server` 源码目录的**上一级**执行，保证新项目和框架源码位于同一目录下：
 
 ```sh
-dart pub get
-dart run melos run check
+dart create -t console hello_server
+cd hello_server
+dart pub add "el_server@{path: ../el_server}"
 ```
+
+如果已有 Dart 项目，直接在项目根目录执行最后一条命令，把路径改为实际的源码位置。
+
+### 2. 编写第一个 HTTP 服务
+
+新建 `bin/hello.dart`，创建服务，注册一个 GET 路由，并监听本机的 8081 端口：
+
+```dart
+import 'dart:io';
+
+import 'package:el_server/el_server.dart';
+
+Future<void> main() async {
+  final app = ElServer();
+  app.get('/hello', hello);
+
+  await app.serve(host: InternetAddress.loopbackIPv4, port: 8081);
+  print('http://127.0.0.1:8081/hello');
+}
+
+/// 每次访问 GET /hello 都会调用这个函数。
+ElResponse hello(ElContext c) {
+  return c.json({'message': 'Hello, el_server!'});
+}
+```
+
+### 3. 启动并验证
+
+```sh
+dart run bin/hello.dart
+```
+
+访问 [http://127.0.0.1:8081/hello](http://127.0.0.1:8081/hello)，应收到 HTTP 200 和 `{"message":"Hello, el_server!"}`。按 `Ctrl + C` 停止服务。
+
+也可以从仓库根目录进入 `example`，运行 `dart pub get` 后直接启动 [bin/hello.dart](example/bin/hello.dart)，无需另建项目。
 
 ## 交互示例
 
@@ -22,27 +64,18 @@ dart pub get
 dart run bin/main.dart
 ```
 
-- 打开 [交互示例](http://127.0.0.1:8080/)：右侧目录可定位 14 个示例，修改参数后发送真实请求，查看状态码、耗时、响应头和响应体。手机端从顶部打开目录。
-- 页面展示的是 [demos.dart](example/bin/demos.dart) 中的实际路由。点击「完整示例」再复制，可在 example 下另存为 `bin/sample.dart`，运行 `dart run bin/sample.dart`，独立监听 8081。修改路由后重启示例服务以刷新代码。
+- 打开 [交互示例](http://127.0.0.1:8080/)：右侧目录可定位 15 个示例，修改参数后发送真实请求，查看状态码、耗时、响应头和响应体。手机端从顶部打开目录。
+- 入门示例默认展示完整代码，其余示例展示 [demos.dart](example/bin/demos.dart) 中的实际路由。点击「完整示例」再复制，可在 example 下另存为 `bin/sample.dart`，运行 `dart run bin/sample.dart`，独立监听 8081。修改路由后重启示例服务以刷新代码。
 - [调试台](http://127.0.0.1:8080/dashboard.html) 保留请求测试器、用户分页和文件上传。演示账号为 `admin` / `123456`，仅供本机开发；示例默认使用回环地址，端口可通过 `PORT` 指定。
 - `el_storage 1.0.0` 使用新的明文 JSON 目录 `example/el_server_example_v1/`，不会读写旧的 `el_server_example/`。可用 `EL_EXAMPLE_DATA` 指定新目录的父路径。交互示例中的上传只读元数据，调试台上传会保存到 `example/uploads/`。
 
 [HTTP 性能测试与复现步骤](benchmark/README.md)：使用 oha 对比不同运行时、多 isolate 和大路由表。
 
-## 快速开始
+## 本地开发
 
-```dart
-import 'dart:io';
-
-import 'package:el_server/el_server.dart';
-
-void main() async {
-  final app = ElServer();
-
-  app.get('/', (c) => c.text('Hello, el_server!'));
-
-  await app.serve(port: 8080);
-}
+```sh
+dart pub get
+dart run melos run check
 ```
 
 ## 可信代理与连接管理

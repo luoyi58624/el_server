@@ -408,8 +408,6 @@ void main() async {
   });
 
   // ---------- 基础路由（供请求测试器演示） ----------
-  app.get('/hello', (c) => c.json({'message': 'Hello, el_server!'}));
-
   app.get('/users/:id', (c) => c.json({'id': c.param('id')}));
 
   app.get('/search', (c) => c.json({'q': c.queryParam('q', 'default'), 'page': c.queryParam('page', '1')}));

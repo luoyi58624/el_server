@@ -1,11 +1,15 @@
 'use strict';
 
 const $ = (selector, root = document) => root.querySelector(selector);
-const number = i => String(i + 1).padStart(2, '0');
+const number = i => String(i + 2).padStart(2, '0');
 const json = body => ({method: 'POST', headers: {'Content-Type': 'application/json'}, body});
 const query = data => '?' + new URLSearchParams(data);
 const segment = value => encodeURIComponent(value).replace(/^\.+$/, '');
 const samples = [
+  {
+    id: 'hello', title: '第一个 HTTP 服务', path: '/hello',
+    intro: '创建 ElServer，用 app.get 注册路由，再调用 serve 监听端口。浏览器请求 /hello 时，hello 函数通过 c.json 返回一条问候。',
+  },
   {
     id: 'path', title: '路径参数', path: '/demo/users/:id',
     intro: '用 c.param 读取路径中的 ID。输入 7 或 42 查看用户，试试 99 和 abc，比较 404 与 400 的区别。',
@@ -237,6 +241,33 @@ function standalone(id, source) {
   return lines.join('\n');
 }
 
+// 复制当前可见内容；浏览器未授予剪贴板权限时保留手动选择。
+function bindCopy(button, getNode, getText = () => getNode().textContent) {
+  const label = $('span', button);
+  const original = label.textContent;
+  button.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(getText());
+      label.textContent = '已复制';
+    } catch {
+      window.getSelection().selectAllChildren(getNode());
+      label.textContent = '请手动复制';
+    }
+    setTimeout(() => label.textContent = original, 1600);
+  };
+}
+
+const installTabs = document.querySelectorAll('.install [aria-controls]');
+for (const tab of installTabs) {
+  tab.onclick = () => {
+    for (const item of installTabs) {
+      item.setAttribute('aria-pressed', item === tab);
+      document.getElementById(item.getAttribute('aria-controls')).hidden = item !== tab;
+    }
+  };
+}
+bindCopy($('.install .copy'), () => $('.install div:not([hidden]) pre code'));
+
 function addExample(example, i, source) {
   const section = $('#sample').content.firstElementChild.cloneNode(true);
   section.id = example.id;
@@ -265,18 +296,15 @@ function addExample(example, i, source) {
     }
   }
   showSource(false);
-  full.onclick = () => showSource(full.getAttribute('aria-pressed') !== 'true');
-  $('.copy', section).onclick = async e => {
-    const label = $('span', e.currentTarget);
-    try {
-      await navigator.clipboard.writeText(shown);
-      label.textContent = '已复制';
-    } catch {
-      window.getSelection().selectAllChildren(code);
-      label.textContent = '请手动复制';
-    }
-    setTimeout(() => label.textContent = '复制代码', 1600);
-  };
+  if (example.id === 'hello') {
+    full.remove();
+    $('.file', section).lastChild.textContent = 'bin/hello.dart';
+    section.append($('#run-hello').content.cloneNode(true));
+    bindCopy($('.command .copy', section), () => $('.command code', section));
+  } else {
+    full.onclick = () => showSource(full.getAttribute('aria-pressed') !== 'true');
+  }
+  bindCopy($('.editor .copy', section), () => code, () => shown);
   setupDemo($('.demo', section), example);
   $('#examples').append(section);
   const link = document.createElement('a');
@@ -345,7 +373,7 @@ async function init() {
     trackSections();
     connection.textContent = '服务已连接';
     connection.classList.add('online');
-    $('form').requestSubmit();
+    $('#hello form').requestSubmit();
   } catch (err) {
     connection.textContent = '连接失败';
     container.textContent = '无法加载示例，请在 example 目录运行 dart run bin/main.dart 并通过本地服务访问。' + err.message;

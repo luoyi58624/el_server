@@ -32,8 +32,8 @@
     <main>
       <div class="intro">
         <div>
-          <h1>交互式示例</h1>
-          <p>从路由到数据存储，对照 Dart 源码，修改参数并查看真实的 HTTP 响应。</p>
+          <h1>认识 el_server</h1>
+          <p>el_server 是基于 dart:io 的轻量级 Dart Web 框架。用它定义路由、处理请求、返回 JSON，也可以通过中间件为多个接口添加鉴权。</p>
         </div>
         <svg class="illustration" viewBox="0 0 240 120" aria-hidden="true">
           <defs>
@@ -53,15 +53,48 @@
           <path d="m111 27-10 5 10 5m18-5 10 5-10 5m-5-16-9 16" fill="none" stroke="white" stroke-linecap="round" stroke-linejoin="round" stroke-width="3"/>
         </svg>
       </div>
+      <section id="start">
+        <div class="heading"><a href="#start" class="number">01</a><h2>安装与上手</h2></div>
+        <p class="description">请先<a href="https://dart.dev/get-dart" target="_blank" rel="noopener">安装 Dart SDK</a>，运行 <code>dart --version</code> 确认版本为 3.14 或更高的 3.x 版本。以下方式任选一种。</p>
+        <div class="install">
+          <div class="toolbar">
+            <button type="button" aria-pressed="true" aria-controls="new-project">新建项目</button>
+            <button type="button" aria-pressed="false" aria-controls="existing">运行仓库示例</button>
+            <button type="button" class="copy"><svg><use href="#copy"/></svg><span>复制命令</span></button>
+          </div>
+          <div id="new-project">
+            <p>在 <code>el_server</code> 源码目录的上一级打开终端，创建同级项目并添加本地依赖。</p>
+            <pre><code>dart create -t console hello_server
+cd hello_server
+dart pub add "el_server@{path: ../el_server}"</code></pre>
+            <p>接下来在 <code>hello_server/bin/hello.dart</code> 新建文件，复制下方完整代码。</p>
+          </div>
+          <div id="existing" hidden>
+            <p>已有仓库源码？在 <code>el_server</code> 根目录打开终端，示例已配置好依赖。</p>
+            <pre><code>cd example
+dart pub get</code></pre>
+            <p><code>bin/hello.dart</code> 已经写好，按下一节的命令直接启动。要打开本页，请运行 <code>dart run bin/main.dart</code>，访问 <a href="http://127.0.0.1:8080/">本地 8080 端口</a>。</p>
+          </div>
+        </div>
+      </section>
       <div id="examples" aria-busy="true">正在加载示例源码…</div>
       <noscript>请启用 JavaScript 来运行交互示例。</noscript>
     </main>
     <aside id="index">
       <div class="index-title"><svg><use href="#list"/></svg>本页目录</div>
-      <nav aria-label="本页目录"></nav>
+      <nav aria-label="本页目录"><a href="#start"><small>01</small>安装与上手</a></nav>
       <a class="top" href="#top">↑　回到顶部</a>
     </aside>
   </div>
+  <template id="run-hello">
+    <div class="run-hello">
+      <div class="command">
+        <code>dart run bin/hello.dart</code>
+        <button type="button" class="copy"><svg><use href="#copy"/></svg><span>复制命令</span></button>
+      </div>
+      <p>启动后打开 <a href="http://127.0.0.1:8081/hello" target="_blank" rel="noopener">http://127.0.0.1:8081/hello</a>，对照上面的 JSON。按 <code>Ctrl + C</code> 停止服务。在线演示使用当前页面的服务，不依赖 8081。</p>
+    </div>
+  </template>
   <template id="sample">
     <section>
       <div class="heading"><a class="number"></a><h2></h2><code class="endpoint"><b></b><span></span></code></div>
