@@ -7,7 +7,7 @@ import 'package:el_storage/el_storage.dart';
 
 import 'hello.dart' show hello;
 
-/// 首页直接展示这里注册的处理器。标记到下一个空行之间为可复制的片段。
+/// 首页展示相邻 demo 标记间的处理器，允许片段内有空行。
 abstract final class Demos {
   static void register(ElServer app, ElStorage store, String jwtSecret) {
     app.get('/hello', hello);
@@ -68,15 +68,70 @@ abstract final class Demos {
     });
 
     // demo: middleware
+    final visitor = ElKey<String>('visitor');
     app.use((c, next) async {
-      c.set('visitor', c.query['name'] ?? 'Guest');
+      c.write(visitor, c.query['name'] ?? 'Guest');
       final response = await next();
       response.headers['x-demo'] = 'after-handler';
       return response;
     }, path: '/demo/greet');
     app.get('/demo/greet', (c) {
-      final name = c.get<String>('visitor');
+      final name = c.read(visitor);
       return c.text('Hello, $name!');
+    });
+
+    // demo: context
+    final language = ElKey<String>('language');
+    Future<String> greeting() async {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      return ElContext.current.read(language) == 'zh' ? '你好' : 'Hello';
+    }
+
+    app.use(contextStorage(), path: '/demo/context');
+    app.get('/demo/context', (c) async {
+      c.write(language, c.queryParam('lang', 'zh'));
+      return c.json({'message': await greeting(), 'sameRequest': identical(c, ElContext.current)});
+    });
+
+    // demo: resources
+    final visits = ElKey<Map<String, int>>('visits');
+    app.onStart((resources) {
+      resources.provide(visits, {'count': 0}, dispose: (counts) => counts.clear());
+    });
+    app.get('/demo/resources', (c) {
+      final counts = c.resources.read(visits);
+      final count = counts.update('count', (n) => n + 1);
+      return c.json({'visits': count});
+    });
+
+    // demo: lifecycle
+    app.get('/demo/lifecycle', (c) async {
+      final events = <String>[];
+      final sandbox = ElServer();
+      sandbox.onClose(() => events.add('应用清理完成'));
+      sandbox.onStart((resources) {
+        events.add('启动插件');
+        resources.onClose(() => events.add('插件已卸载'));
+        final timer = Stopwatch()..start();
+        resources.provide(
+          ElKey<Stopwatch>(),
+          timer,
+          dispose: (watch) {
+            watch.stop();
+            events.add('计时器已停止');
+          },
+        );
+        if (c.query['mode'] == '模拟失败') throw StateError('启动失败');
+      });
+      try {
+        await sandbox.start();
+        events.add('启动成功，准备关闭');
+      } on StateError catch (error) {
+        events.add('回滚后收到：${error.message}');
+      } finally {
+        await sandbox.close();
+      }
+      return c.json({'events': events});
     });
 
     // demo: headers
@@ -99,7 +154,7 @@ abstract final class Demos {
 
     // demo: jwt
     app.get('/demo/me', (c) {
-      final payload = c.get<Map<String, dynamic>>('jwtPayload');
+      final payload = c.jwtPayload;
       return c.json({'user': payload?['username']});
     }, middleware: [jwt(JwtOptions(secret: jwtSecret))]);
 
@@ -141,6 +196,7 @@ abstract final class Demos {
       return c.json({'previous': previous, 'saved': text});
     });
 
+    // demo: end
     // 只读取指定文件中的示例片段，不对外开放源码目录或任意文件路径。
     final snippets = _snippets();
     app.get('/demo/examples', (c) => c.json(snippets));
@@ -152,14 +208,17 @@ abstract final class Demos {
       'hello': File.fromUri(Platform.script.resolve('hello.dart')).readAsStringSync().trimRight(),
     };
     const marker = '    // demo: ';
-    for (var i = 0; i < source.length; i++) {
-      if (!source[i].startsWith(marker)) continue;
-      final key = source[i].substring(marker.length);
-      final start = ++i;
-      while (i < source.length && source[i].trim().isNotEmpty) {
-        i++;
+    String? key;
+    final lines = <String>[];
+    for (final line in source) {
+      if (line.startsWith(marker)) {
+        if (key != null) snippets[key] = lines.join('\n').trimRight();
+        key = line.substring(marker.length);
+        if (key == 'end') break;
+        lines.clear();
+      } else if (key != null) {
+        lines.add(line.isEmpty ? '' : line.substring(4));
       }
-      snippets[key] = source.sublist(start, i).map((line) => line.substring(4)).join('\n');
     }
     return snippets;
   }

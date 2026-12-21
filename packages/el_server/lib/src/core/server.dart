@@ -11,6 +11,7 @@ import 'request.dart';
 import 'response.dart';
 part 'router.dart';
 part 'matcher.dart';
+part 'lifecycle.dart';
 
 /// 简洁的 Hono 风格 Web 框架。
 ///
@@ -56,6 +57,34 @@ class ElServer extends ElRouter {
   /// multipart/form-data 总上限（字节），包含边界和各部分的头。
   final int maxMultipartSize;
 
+  final _lifecycle = _Lifecycle();
+  final _listeners = <ElHttpServer>{};
+  final _opening = <Completer<void>>{};
+
+  /// 已启动应用的共享资源。在启动钩子内请使用传入的资源容器。
+  ElResources get resources => _lifecycle.resources ?? (throw StateError('应用尚未启动'));
+
+  /// 按注册顺序初始化应用资源。启动失败时逆序回收已登记的资源。
+  void onStart(FutureOr<void> Function(ElResources resources) setup) => _lifecycle.register(setup);
+
+  /// 注册关闭钩子，与同一轮启动中登记的清理任务一起按相反顺序执行。
+  void onClose(FutureOr<void> Function() close) => onStart((resources) => resources.onClose(close));
+
+  /// 可显式预热；serve、request 和 handle 也会自动启动，同一轮只执行一次。
+  Future<void> start() => _lifecycle.start();
+
+  /// 关闭本应用所有监听器。无端口测试也应在结束时调用此方法释放资源。
+  Future<void> close({bool force = false}) async {
+    if (_opening.isNotEmpty) await Future.wait(_opening.map((pending) => pending.future));
+    if (_listeners.isEmpty) return _lifecycle.close(force: force);
+    await Future.wait(_listeners.toList().map((listener) => listener.close(force: force)));
+  }
+
+  Future<void> _release(ElHttpServer listener) async {
+    _listeners.remove(listener);
+    if (_listeners.isEmpty) await _lifecycle.close(force: listener._force);
+  }
+
   /// 处理请求（无 HTTP 层，测试入口）
   ///
   /// ```dart
@@ -64,7 +93,9 @@ class ElServer extends ElRouter {
   Future<ElResponse> handle(ElRequest request) async {
     final match = _matcher.match(request.method, request.path);
     final params = match == null ? const <String, String>{} : _paramsOf(match);
-    final context = ElContext(request, pathParams: params);
+    final startup = _lifecycle.enter();
+    if (startup != null) await startup;
+    final context = ElContext(request, pathParams: params, resources: resources);
 
     try {
       request.resolveProxy(trustProxy);
@@ -74,6 +105,8 @@ class ElServer extends ElRouter {
     } catch (error, stack) {
       el.w(error, title: 'ElServer Error', stackTrace: stack);
       return context.text('Internal Server Error', statusCode: 500);
+    } finally {
+      _lifecycle.leave(context.resources);
     }
   }
 
@@ -110,11 +143,29 @@ class ElServer extends ElRouter {
     bool shared = false,
   }) async {
     final bindHost = host ?? InternetAddress.anyIPv4;
-    final server = await (securityContext == null
-        ? HttpServer.bind(bindHost, port, backlog: backlog ?? 0, shared: shared)
-        : HttpServer.bindSecure(bindHost, port, securityContext, backlog: backlog ?? 0, shared: shared));
-    server.idleTimeout = idleTimeout;
-    return ElHttpServer._(server, (request, running) => _onRequest(request, securityContext != null, running));
+    final pending = Completer<void>();
+    _opening.add(pending);
+    HttpServer? server;
+    try {
+      server = await (securityContext == null
+          ? HttpServer.bind(bindHost, port, backlog: backlog ?? 0, shared: shared)
+          : HttpServer.bindSecure(bindHost, port, securityContext, backlog: backlog ?? 0, shared: shared));
+      await start();
+      server.idleTimeout = idleTimeout;
+      final listener = ElHttpServer._(
+        server,
+        (request, running) => _onRequest(request, securityContext != null, running),
+        _release,
+      );
+      _listeners.add(listener);
+      return listener;
+    } catch (_) {
+      await server?.close(force: true);
+      rethrow;
+    } finally {
+      _opening.remove(pending);
+      pending.complete();
+    }
   }
 
   /// 直接执行匹配结果，不再为每次请求构造一组 handler 包装函数。
@@ -226,7 +277,7 @@ class ElServer extends ElRouter {
 
 /// 运行中的 HTTP 服务，由 [ElServer.serve] 返回
 class ElHttpServer {
-  ElHttpServer._(this._server, Future<void> Function(HttpRequest, ElHttpServer) handle) {
+  ElHttpServer._(this._server, Future<void> Function(HttpRequest, ElHttpServer) handle, this._release) {
     _server.listen(
       (request) async {
         _active++;
@@ -247,6 +298,7 @@ class ElHttpServer {
   Completer<void>? _drain;
   final _sockets = <WebSocket>{};
   bool _closing = false;
+  bool _force = false;
 
   // 升级后连接已脱离 HttpServer，不再计入 HTTP 请求，也不能依赖 HttpServer.close 回收。
   void _attach(WebSocket socket, ElWebSocketUpgrade upgrade) {
@@ -281,6 +333,8 @@ class ElHttpServer {
   }
 
   final HttpServer _server;
+  final Future<void> Function(ElHttpServer) _release;
+  Future<void>? _closed;
 
   /// 绑定的主机地址
   String get host => _server.address.host;
@@ -289,13 +343,22 @@ class ElHttpServer {
   int get port => _server.port;
 
   /// 停止接收请求，通知 WebSocket 客户端离开，再等待在途响应写完。
-  Future<void> close({bool force = false}) async {
+  Future<void> close({bool force = false}) {
+    _force |= force;
+    if (_force && _closing && _active > 0) {
+      unawaited(_server.close(force: true));
+      _finishDrain();
+    }
+    return _closed ??= _shutdown(force);
+  }
+
+  Future<void> _shutdown(bool force) async {
     _closing = true;
     for (final socket in _sockets.toList()) {
       unawaited(socket.close(WebSocketStatus.goingAway));
     }
     await _server.close(force: force);
-    if (force) _finishDrain();
-    if (!force && _active > 0) await (_drain ??= Completer<void>()).future;
+    if (!_force && _active > 0) await (_drain ??= Completer<void>()).future;
+    await _release(this);
   }
 }

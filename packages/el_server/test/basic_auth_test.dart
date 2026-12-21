@@ -13,7 +13,7 @@ void main() {
           ),
         ),
       )
-      ..get('/private', (c) => c.json({'user': c.get<String>('username')}))
+      ..get('/private', (c) => c.json({'user': c.basicUsername}))
       ..get('/health', (c) => c.text('ok'));
   }
 
@@ -65,7 +65,7 @@ void main() {
   test('中文用户名', () async {
     final app = ElServer()
       ..use(basicAuth(BasicAuthOptions(verify: (username, password) async => username == '张三' && password == 'pw')))
-      ..get('/x', (c) => c.text(c.get<String>('username') ?? ''));
+      ..get('/x', (c) => c.text(c.basicUsername ?? ''));
     final res = await app.request('/x', headers: {'authorization': basicAuthHeader('张三', 'pw')});
     expect(await res.readAsString(), '张三');
   });

@@ -143,13 +143,14 @@ void main() {
       expect(reached, isFalse);
     });
 
-    test('中间件间通过 set/get 传递数据', () async {
+    test('中间件间通过 write/read 传递数据', () async {
+      final user = ElKey<String>('user');
       final app = ElServer()
         ..use((c, next) async {
-          c.set('user', 'alice');
+          c.write(user, 'alice');
           return next();
         })
-        ..get('/profile', (c) => c.json({'user': c.get<String>('user')}));
+        ..get('/profile', (c) => c.json({'user': c.read(user)}));
       final res = await app.request('/profile');
       expect(jsonDecode(await res.readAsString()), {'user': 'alice'});
     });
@@ -229,12 +230,13 @@ void main() {
     });
 
     test('route 挂载后子应用中件件一并生效', () async {
+      final x = ElKey<int>();
       final api = ElServer()
         ..use((c, next) async {
-          c.set('x', 1);
+          c.write(x, 1);
           return next();
         })
-        ..get('/u', (c) => c.json({'x': c.get<int>('x')}));
+        ..get('/u', (c) => c.json({'x': c.read(x)}));
       final app = ElServer()..route('/api', api);
       final res = await app.request('/api/u');
       expect(jsonDecode(await res.readAsString()), {'x': 1});

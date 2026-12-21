@@ -9,17 +9,18 @@ import 'package:test/test.dart';
 void main() {
   test('Bearer 接受异步校验并传递用户，拒绝缺失、错误及重复凭据', () async {
     final tokens = <String>[];
+    final user = ElKey<String>('user');
     final app = ElServer()
       ..use(
         bearerAuth(
           verify: (token, c) async {
             tokens.add(token);
-            c.set('user', 'Ada');
+            c.write(user, 'Ada');
             return token == 'ok+/==';
           },
         ),
       )
-      ..get('/', (c) => c.text(c.get<String>('user')!));
+      ..get('/', (c) => c.text(c.read(user)!));
     for (final auth in ['', 'Basic user', 'Bearer ', 'Bearer bad token', 'Bearer bad']) {
       final res = await app.request('/', headers: {'authorization': auth});
       expect(res.statusCode, 401);

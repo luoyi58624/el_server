@@ -84,7 +84,7 @@ dart pub get
 dart run bin/main.dart
 ```
 
-- 打开 [交互示例](http://127.0.0.1:8080/)：右侧目录可定位 15 个示例，修改参数后发送真实请求，查看状态码、耗时、响应头和响应体。手机端从顶部打开目录。
+- 打开 [交互示例](http://127.0.0.1:8080/)：右侧目录可定位 18 个示例，修改参数后发送真实请求，查看状态码、耗时、响应头和响应体。手机端从顶部打开目录。
 - 每节可切换「Dart」与「Fetch」。Fetch 代码随输入更新，可直接复制到示例页控制台运行。上传示例需先选文件，JWT 示例会在运行时登录，不复制实际令牌。
 - 入门示例默认展示完整代码，其余示例展示 [demos.dart](example/bin/demos.dart) 中的实际路由。点击「完整示例」再复制，可在 example 下另存为 `bin/sample.dart`，运行 `dart run bin/sample.dart`，独立监听 8081。修改路由后重启示例服务以刷新代码。
 - [调试台](http://127.0.0.1:8080/dashboard.html) 保留请求测试器、用户分页和文件上传。演示账号为 `admin` / `123456`，仅供本机开发；示例默认使用回环地址，端口可通过 `PORT` 指定。
@@ -144,10 +144,11 @@ app.use(compress(minSize: 1024), path: '/public');
 使用 `auth.dart` 中的 `bearerAuth` 校验普通令牌。下面的 `findUser` 由业务提供，凭据无效时返回 null：
 
 ```dart
+final userKey = ElKey<User>('user');
 app.use(bearerAuth(verify: (token, c) async {
   final user = await findUser(token);
   if (user == null) return false;
-  c.set('user', user);
+  c.write(userKey, user);
   return true;
 }), path: '/private');
 ```
@@ -310,7 +311,43 @@ app.use(auth, path: '/api');
 app.use((c, next) => c.json({'error': 'blocked'}, statusCode: 403));
 ```
 
-中间件之间通过 `c.set('key', value)` / `c.get<T>('key')` 传递数据。
+### 请求变量和异步上下文
+
+使用同一个 `ElKey<T>` 实例在中间件与处理器间传值。名称只用于报错，同名键不会冲突。
+旧版字符串 `set/get` 已移除。未写入的键读到 null；默认认证信息使用 `c.basicUsername`、`c.jwtPayload`，请求 ID 使用 `c.requestId`。
+
+```dart
+final visitor = ElKey<String>('visitor');
+app.use(contextStorage());
+app.use((c, next) {
+  c.write(visitor, c.queryParam('name', 'Guest'));
+  return next();
+});
+app.get('/hello', (c) => c.json({'name': c.read(visitor)}));
+```
+
+正常读写不需要 Zone。只有需要在业务函数内跨 `await` 读取 `ElContext.current` 时才注册
+`contextStorage()`，并将它放在需要使用上下文的中间件之前。作用域截至下游返回响应，不延伸到 SSE 传输或 WebSocket 消息处理。
+未启用、已结束或已超时时，`ElContext.maybeCurrent` 返回 null，`ElContext.current` 抛出 StateError。
+
+### 应用资源与插件清理
+
+```dart
+final clientKey = ElKey<HttpClient>('http');
+app.onStart((resources) {
+  final client = HttpClient();
+  resources.provide(clientKey, client, dispose: (value) => value.close());
+});
+app.get('/client', (c) {
+  final client = c.resources.read(clientKey);
+  return c.json({'idleTimeoutMs': client.idleTimeout.inMilliseconds});
+});
+```
+
+- 在首次请求或启动前注册钩子。`serve()`、`request()`、`handle()` 自动初始化，也可以 `await app.start()` 预热。并发启动只执行一轮。
+- `app.resources` 和 `c.resources` 指向当前应用实例的同一组资源，不跨 isolate。启动钩子按注册顺序执行，资源不可重复注册；缺失资源直接报错。
+- `dispose` 绑定到资源；定时器、订阅等可用 `resources.onClose(...)` 单独登记。也可以用 `app.onClose(...)` 注册应用清理任务。正常关闭或启动失败时，已登记的任务逆序运行，单个任务失败不会跳过其余任务。
+- `await app.close()` 会关闭所有监听器。逐个关闭时，最后一个监听器结束才释放资源。无端口测试建议在 `finally` 中调用 `await app.close()`。强制关闭不会中断已经运行的 Dart Future。
 
 ## 错误处理
 

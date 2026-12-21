@@ -66,7 +66,7 @@ void main() {
     ElServer appWithJwt() {
       return ElServer()
         ..use(jwt(JwtOptions(secret: secret)))
-        ..get('/profile', (c) => c.json({'sub': c.get<Map<String, dynamic>>('jwtPayload')?['sub']}))
+        ..get('/profile', (c) => c.json({'sub': c.jwtPayload?['sub']}))
         ..get('/open', (c) => c.text('open'));
     }
 
@@ -110,9 +110,10 @@ void main() {
     });
 
     test('自定义 payloadKey', () async {
+      final user = ElKey<Map<String, dynamic>>('user');
       final app = ElServer()
-        ..use(jwt(JwtOptions(secret: secret, payloadKey: 'user')))
-        ..get('/me', (c) => c.json({'id': c.get<Map<String, dynamic>>('user')?['id']}));
+        ..use(jwt(JwtOptions(secret: secret, payloadKey: user)))
+        ..get('/me', (c) => c.json({'id': c.read(user)?['id']}));
       final token = ElJwt(secret).sign({'id': '42'});
       final res = await app.request('/me', headers: {'authorization': 'Bearer $token'});
       expect(jsonDecode(await res.readAsString()), {'id': '42'});

@@ -5,12 +5,12 @@ import 'package:el_server/el_server.dart';
 
 /// JWT 中间件配置。
 ///
-/// 校验通过后会将 payload 存入上下文变量（默认 key 为 `jwtPayload`）：
+/// 校验通过后默认可通过 `c.jwtPayload` 读取载荷：
 /// ```dart
 /// app.use(jwt(JwtOptions(secret: 'your-secret-key-at-least-32-chars')));
 ///
 /// app.get('/profile', (c) {
-///   final payload = c.get<Map<String, dynamic>>('jwtPayload');
+///   final payload = c.jwtPayload;
 ///   return c.json({'userId': payload?['sub']});
 /// });
 /// ```
@@ -20,7 +20,7 @@ class JwtOptions {
     this.expiresIn,
     this.header = 'authorization',
     this.scheme = 'Bearer',
-    this.payloadKey = 'jwtPayload',
+    this._payloadKey,
     this.excludedPaths = const [],
   });
 
@@ -36,8 +36,11 @@ class JwtOptions {
   /// 认证方案，默认 Bearer
   final String scheme;
 
-  /// 校验通过后 payload 存入上下文的 key
-  final String payloadKey;
+  static final _defaultKey = ElKey<Map<String, dynamic>>('jwtPayload');
+  final ElKey<Map<String, dynamic>>? _payloadKey;
+
+  /// 指定自定义键后，用 c.read(options.payloadKey) 读取该认证实例的载荷。
+  ElKey<Map<String, dynamic>> get payloadKey => _payloadKey ?? _defaultKey;
 
   /// 跳过鉴权的路径前缀
   final List<String> excludedPaths;
@@ -142,7 +145,12 @@ ElMiddleware jwt(JwtOptions options) {
       return c.text('Unauthorized', statusCode: 401);
     }
 
-    c.set(options.payloadKey, payload);
+    c.write(options.payloadKey, payload);
     return next();
   };
+}
+
+/// 默认 JWT 中间件写入的请求级载荷。
+extension ElJwtContext on ElContext {
+  Map<String, dynamic>? get jwtPayload => read(JwtOptions._defaultKey);
 }

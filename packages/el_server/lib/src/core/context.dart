@@ -1,18 +1,39 @@
+import 'dart:async';
 import 'dart:io';
 
+import 'handler.dart';
 import 'headers.dart';
 import 'http_exception.dart';
 import 'request.dart';
 import 'response.dart';
 
+part 'context_storage.dart';
+part 'resources.dart';
+
 /// 请求上下文：请求访问、参数读取、上下文变量、响应生成三合一。
 ///
 /// 设计参照 Hono 的 Context：
 /// - 请求侧：`c.req` / `c.param` / `c.queryParam` / `c.method` / `c.path`
-/// - 通信侧：`c.set` / `c.get`（中间件间传递数据）、`c.header`（追加响应头）
+/// - 通信侧：`c.write` / `c.read`（中间件间传递数据）、`c.header`（追加响应头）
 /// - 响应侧：`c.json` / `c.text` / `c.html` / `c.stream` / `c.redirect` / `c.notFound`
 class ElContext {
-  ElContext(this.request, {Map<String, String>? pathParams}) : _pathParams = pathParams ?? const {};
+  ElContext(this.request, {Map<String, String>? pathParams, ElResources? resources})
+    : resources = resources ?? (ElResources()..seal()),
+      _pathParams = pathParams ?? const {};
+
+  /// 当前应用的共享资源，与每次请求独立的 [read]、[write] 分开。
+  final ElResources resources;
+
+  static final _zoneKey = Object();
+
+  /// 仅在 [contextStorage] 下游及其异步调用链中可用，请求超时或结束后返回 null。
+  static ElContext? get maybeCurrent {
+    final context = (Zone.current[_zoneKey] as _RequestSlot?)?.context;
+    return context != null && !context.timedOut ? context : null;
+  }
+
+  /// 获取当前请求，不在有效请求内时抛出 [StateError]。
+  static ElContext get current => maybeCurrent ?? (throw StateError('当前没有可用请求，请确认已启用 contextStorage()'));
 
   /// 请求对象
   final ElRequest request;
@@ -50,7 +71,7 @@ class ElContext {
   final Map<String, String> _pathParams;
 
   /// 上下文变量（中间件间传递）
-  late final Map<String, Object> _variables = {};
+  late final _variables = <ElKey<Object>, Object>{};
 
   /// 追加的响应头（响应生成时合并）
   ElHeaders? _responseHeaders;
@@ -81,13 +102,11 @@ class ElContext {
     return value ?? defaultValue!;
   }
 
-  /// 设置上下文变量
-  void set(String key, Object value) {
-    _variables[key] = value;
-  }
+  /// 写入仅当前请求可见的值。相同键再次写入时替换旧值。
+  void write<T extends Object>(ElKey<T> key, T value) => key._put(_variables, value);
 
   /// 读取上下文变量，不存在时返回 null
-  T? get<T>(String key) => _variables[key] as T?;
+  T? read<T extends Object>(ElKey<T> key) => _variables[key] as T?;
 
   /// 为本次请求添加响应头，即使中间件替换响应也会保留。
   void header(String key, String value) {

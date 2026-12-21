@@ -27,7 +27,7 @@ class BasicAuthOptions {
 
 /// 创建 HTTP Basic Auth 中间件。
 ///
-/// 校验通过后将用户名存入上下文变量 `username`，失败返回 401
+/// 校验通过后可用 `c.basicUsername` 读取用户名，失败返回 401
 /// 并携带 `WWW-Authenticate: Basic realm="..."` 头。
 ElMiddleware basicAuth(BasicAuthOptions options) {
   return (c, next) async {
@@ -57,9 +57,16 @@ ElMiddleware basicAuth(BasicAuthOptions options) {
       return c.text('Unauthorized', statusCode: 401);
     }
 
-    c.set('username', username);
+    c.write(ElBasicAuthContext._key, username);
     return next();
   };
+}
+
+/// 仅在本请求通过 Basic Auth 后提供用户名。
+extension ElBasicAuthContext on ElContext {
+  static final _key = ElKey<String>('basicUsername');
+
+  String? get basicUsername => read(_key);
 }
 
 /// 生成 Basic Auth 请求头的值（`Basic base64(user:pass)`），测试/客户端辅助

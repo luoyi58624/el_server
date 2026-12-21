@@ -48,9 +48,25 @@ const samples = [
   },
   {
     id: 'middleware', title: '洋葱中间件', path: '/demo/greet',
-    intro: '调用 next() 前写入访客名，返回后添加响应头。发送请求后，切换到「响应头」查看 x-demo。',
+    intro: '用同一个 ElKey<String> 在中间件与路由间传递访客名。更换姓名再发送，切换到「响应头」查看 x-demo。',
     fields: [['name', '访客名', 'Dart']],
     request: data => ['/demo/greet' + query(data)],
+  },
+  {
+    id: 'context', title: 'Zone 请求上下文', path: '/demo/context',
+    intro: '切换语言。greeting() 不接收上下文参数，跨过 await 后依然可以通过 ElContext.current 读取本次请求的语言。',
+    fields: [['lang', '语言', 'zh', ['zh', 'en']]],
+    request: data => ['/demo/context' + query(data)],
+  },
+  {
+    id: 'resources', title: '应用共享资源', path: '/demo/resources',
+    intro: '连续发送请求，观察启动时注册的计数器累加。它由当前应用实例共享，与单次请求的变量或浏览器 Cookie 不同。',
+  },
+  {
+    id: 'lifecycle', title: '插件启动与清理', path: '/demo/lifecycle',
+    intro: '在独立的无端口应用中模拟插件启动，比较正常关闭与失败回滚的清理顺序。不会关闭当前演示服务。',
+    fields: [['mode', '启动方式', '正常启动', ['正常启动', '模拟失败']]],
+    request: data => ['/demo/lifecycle' + query(data)],
   },
   {
     id: 'headers', title: '请求头与响应头', path: '/demo/headers',
@@ -467,9 +483,11 @@ async function init() {
     if (!response.ok) throw Error('HTTP ' + response.status);
     const snippets = await response.json();
     container.replaceChildren();
-    samples.forEach((example, i) => addExample(example, i, snippets[example.id]));
+    // 开发中静态文件会先于 Dart 进程更新，避免缺少新片段导致整页渲染失败。
+    const available = samples.filter(example => typeof snippets[example.id] === 'string');
+    available.forEach((example, i) => addExample(example, i, snippets[example.id]));
     trackSections();
-    connection.textContent = '服务已连接';
+    connection.textContent = available.length === samples.length ? '服务已连接' : '重启服务查看新示例';
     connection.classList.add('online');
     $('#hello form').requestSubmit();
   } catch (err) {
