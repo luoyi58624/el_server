@@ -10,12 +10,22 @@
 ## 本地开发
 
 ```sh
-dart pub get --no-example
-dart analyze lib test benchmark --fatal-infos
-dart test
+dart pub get
+dart run melos run check
 ```
 
-示例工程仍依赖旧版 `el_storage`，待其兼容 `el_dart 1.0.0` 后再升级。当前只解析主包依赖。
+## 交互示例
+
+```sh
+cd example
+dart pub get
+dart run bin/main.dart
+```
+
+- 打开 [交互示例](http://127.0.0.1:8080/)：右侧目录可定位 14 个示例，修改参数后发送真实请求，查看状态码、耗时、响应头和响应体。手机端从顶部打开目录。
+- 页面展示的是 [demos.dart](example/bin/demos.dart) 中的实际路由。点击「完整示例」再复制，可在 example 下另存为 `bin/sample.dart`，运行 `dart run bin/sample.dart`，独立监听 8081。修改路由后重启示例服务以刷新代码。
+- [调试台](http://127.0.0.1:8080/dashboard.html) 保留请求测试器、用户分页和文件上传。演示账号为 `admin` / `123456`，仅供本机开发；示例默认使用回环地址，端口可通过 `PORT` 指定。
+- `el_storage 1.0.0` 使用新的明文 JSON 目录 `example/el_server_example_v1/`，不会读写旧的 `el_server_example/`。可用 `EL_EXAMPLE_DATA` 指定新目录的父路径。交互示例中的上传只读元数据，调试台上传会保存到 `example/uploads/`。
 
 [HTTP 性能测试与复现步骤](benchmark/README.md)：使用 oha 对比不同运行时、多 isolate 和大路由表。
 

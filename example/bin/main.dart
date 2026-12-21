@@ -1,80 +1,10 @@
-import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:el_server/el_server.dart';
 import 'package:el_storage/el_storage.dart';
-import 'package:encrypt/encrypt.dart' as encrypt;
 
-const _userStorageVersion = 2;
-
-final List<ElStorageMigration> _userStorageMigrations = [
-  ElStorageMigration(from: 1, to: 2, migrate: _migrateUsersToV2),
-];
-
-class _AesElCodec extends ElCodec {
-  _AesElCodec(String secret) : this._(_keyFromSecret(secret));
-
-  _AesElCodec._(encrypt.Key key) : _encrypter = encrypt.Encrypter(encrypt.AES(key));
-
-  final encrypt.Encrypter _encrypter;
-
-  static encrypt.Key _keyFromSecret(String secret) {
-    final source = utf8.encode(secret);
-    final bytes = Uint8List(32);
-    for (var index = 0; index < bytes.length; index++) {
-      bytes[index] = index < source.length ? source[index] : 0;
-    }
-    return encrypt.Key(bytes);
-  }
-
-  @override
-  String encode(Uint8List bytes) {
-    final iv = encrypt.IV.fromSecureRandom(16);
-    final encrypted = _encrypter.encryptBytes(bytes, iv: iv);
-    return '${iv.base64}.${encrypted.base64}';
-  }
-
-  @override
-  Uint8List decode(String text) {
-    final parts = text.split('.');
-    if (parts.length != 2) throw const FormatException('AES storage payload 格式错误');
-    final iv = encrypt.IV.fromBase64(parts[0]);
-    final encrypted = encrypt.Encrypted.fromBase64(parts[1]);
-    return Uint8List.fromList(_encrypter.decryptBytes(encrypted, iv: iv));
-  }
-}
-
-void _migrateUsersToV2(Map<String, dynamic> data) {
-  final rows = data['users'];
-  if (rows is! List) return;
-  for (final row in rows) {
-    if (row is! Map) continue;
-    row['role'] ??= 'member';
-    row['source'] ??= 'migrated';
-  }
-}
-
-void _migrateLegacyUserFile(File file) {
-  if (!file.existsSync()) return;
-
-  dynamic raw;
-  try {
-    raw = jsonDecode(file.readAsStringSync());
-  } catch (_) {
-    return;
-  }
-  if (raw is! Map) return;
-
-  final data = raw.cast<String, dynamic>();
-  if (data.containsKey('__el_storage_snapshot_version__') || data.containsKey('__el_storage_codec_version__')) return;
-  if (!data.containsKey('users') && !data.containsKey('next_id')) return;
-
-  file.writeAsStringSync(
-    jsonEncode({'__el_storage_snapshot_version__': 1, 'version': 1, 'data': data, 'expires': <String, dynamic>{}}),
-  );
-}
+import 'demos.dart';
 
 String _storageFilePath(ElStorage storage) => '${storage.path!}${Platform.pathSeparator}${storage.key}.json';
 
@@ -105,8 +35,8 @@ class _UserStore {
   }
 
   Map<String, dynamic> page({required int page, required int pageSize}) {
-    final safePage = page < 1 ? 1 : page;
-    final safePageSize = pageSize < 1 ? 10 : pageSize;
+    final safePage = page.clamp(1, 1000000000);
+    final safePageSize = pageSize.clamp(1, 100);
     final start = (safePage - 1) * safePageSize;
     final total = _users.length;
     final end = (start + safePageSize).clamp(0, total);
@@ -116,13 +46,13 @@ class _UserStore {
     return {'list': list, 'total': total, 'page': safePage, 'pageSize': safePageSize};
   }
 
-  Map<String, dynamic> create(Map<String, dynamic> data) {
+  Map<String, dynamic> create(Map<String, Object?> data) {
     final id = _nextId++;
     final name = data['name'];
     final user = {
       'id': id,
       'name': name is String && name.trim().isNotEmpty ? name.trim() : 'anonymous',
-      'age': _ageOf(data['age']),
+      'age': data['age'].toIntOrNull(),
       'role': _roleOf(data['role']),
       'source': 'api',
     };
@@ -188,12 +118,6 @@ class _UserStore {
     return id is num ? id.toInt() : 0;
   }
 
-  int? _ageOf(Object? age) {
-    if (age is num) return age.toInt();
-    if (age is String) return int.tryParse(age);
-    return null;
-  }
-
   String _roleOf(Object? role) {
     if (role is String && role.trim().isNotEmpty) return role.trim();
     return 'member';
@@ -236,7 +160,7 @@ class _PublicLogStore {
 
   List<Map<String, dynamic>> all() => [for (final log in _logs) Map<String, dynamic>.of(log)];
 
-  Map<String, dynamic> create(Map<String, dynamic> data) {
+  Map<String, dynamic> create(Map<String, Object?> data) {
     final message = data['message'];
     final log = {
       'id': _nextId++,
@@ -291,7 +215,7 @@ class _PublicLogStore {
   }
 }
 
-/// el_server 功能示例 + 纯 HTML 仪表盘（public/index.html）。
+/// el_server 功能示例 + 交互式示例（/）和仪表盘（/dashboard.html）。
 ///
 /// 运行：`dart run bin/main.dart`，然后访问 http://localhost:8080
 ///
@@ -304,7 +228,7 @@ void main() async {
   // 示例允许 100 MiB 单文件，完整请求另留 1 MiB 给表单字段和边界。
   final app = ElServer(maxMultipartSize: 101 << 20);
 
-  // ---------- 仪表盘静态页面（GET / → public/index.html） ----------
+  // ---------- 交互示例和仪表盘（GET / → public/index.html） ----------
   app.use(serveStatic('public', index: 'index.html'));
 
   // ---------- 登录（admin / 123456）→ 签发 JWT ----------
@@ -312,7 +236,7 @@ void main() async {
   final signer = ElJwt(jwtSecret);
 
   app.post('/api/login', (c) async {
-    final data = await c.req.jsonOf<Map<String, dynamic>>();
+    final data = await c.req.json();
     final username = data['username'];
     final password = data['password'];
     if (username == 'admin' && password == '123456') {
@@ -331,27 +255,37 @@ void main() async {
 
   // ---------- 请求代理：仪表盘请求测试器后端 ----------
   app.post('/api/proxy', (c) async {
-    final data = await c.req.jsonOf<Map<String, dynamic>>();
+    final data = await c.req.json();
     final method = (data['method'] as String? ?? 'GET').toUpperCase();
     final url = (data['url'] as String? ?? '').trim();
-    final headers = (data['headers'] as Map?)?.cast<String, dynamic>() ?? {};
+    final headers = Map<String, dynamic>.of((data['headers'] as Map?)?.cast<String, dynamic>() ?? {});
     final body = data['body'] as String?;
 
-    if (url.isEmpty) return c.json({'error': 'url 不能为空'}, statusCode: 400);
+    final local = url.startsWith('/');
+    final target = local ? Uri.parse('http://127.0.0.1:${c.raw!.connectionInfo!.localPort}$url') : Uri.tryParse(url);
+    if (target == null || !{'http', 'https'}.contains(target.scheme) || target.host.isEmpty) {
+      throw ElHttpException(400, '请填写以 / 开头的路径或完整的 HTTP 地址');
+    }
 
     final start = DateTime.now();
-    // 代理请求走独立 Dio 实例：不经过 ElHttp 业务拦截器链（重试/日志/缓存），
-    // 任何状态码（401/404/500）都透传给前端展示
+    // 外部请求不得自动携带仪表盘的演示令牌。
+    if (!local) {
+      headers.removeWhere(
+        (name, value) => name.toLowerCase() == 'authorization' && value == c.headers['authorization'],
+      );
+    }
     final dio = Dio(
       BaseOptions(
         validateStatus: (_) => true,
+        followRedirects: false,
+        connectTimeout: const Duration(seconds: 5),
         sendTimeout: const Duration(seconds: 10),
         receiveTimeout: const Duration(seconds: 10),
       ),
     );
     try {
       final res = await dio.request<dynamic>(
-        url.startsWith('http') ? url : 'http://localhost:$port$url',
+        target.toString(),
         options: Options(method: method, headers: headers, responseType: ResponseType.plain),
         data: (body == null || body.isEmpty) ? null : body,
       );
@@ -370,6 +304,8 @@ void main() async {
         'error': '${e.type}: ${e.message}',
         'body': e.response?.data,
       });
+    } finally {
+      dio.close();
     }
   });
 
@@ -388,41 +324,31 @@ void main() async {
   });
 
   // ---------- 本地 API 演示（ElStorage 快照持久化） ----------
-  final storageGroup = ElStorageGroup(
-    key: 'el_server_example',
-    codec: _AesElCodec(Platform.environment['EL_EXAMPLE_STORAGE_KEY'] ?? 'el_server_example_storage_key_01'),
-  );
-  _migrateLegacyUserFile(File('${storageGroup.path}${Platform.pathSeparator}users.json'));
-
-  final userStorage = await storageGroup.open(
-    'users',
-    debounceTime: 0,
-    version: _userStorageVersion,
-    migrations: _userStorageMigrations,
-  );
-  userStorage.write();
-  final userStoragePath = _storageFilePath(userStorage);
+  // 1.0 仅使用普通 JSON 快照，独立目录保留旧版编码文件。
+  final storageGroup = ElStorageGroup(path: Platform.environment['EL_EXAMPLE_DATA'], key: 'el_server_example_v1');
+  final userStorage = await storageGroup.open('users', debounceTime: 0);
   final users = _UserStore(userStorage);
-
-  final publicStorage = await storageGroup.open('public_logs', debounceTime: 0, codec: const ElCodec());
-  publicStorage.write();
+  final userStoragePath = _storageFilePath(userStorage);
+  final publicStorage = await storageGroup.open('public_logs', debounceTime: 0);
   final publicStoragePath = _storageFilePath(publicStorage);
   final publicLogs = _PublicLogStore(publicStorage);
+  final store = await storageGroup.open('playground', debounceTime: 0);
+  Demos.register(app, store, jwtSecret);
 
   app.get('/api/users', (c) async {
-    final page = int.tryParse(c.queryParam('page', '1')) ?? 1;
-    final pageSize = int.tryParse(c.queryParam('pageSize', '10')) ?? 10;
+    final page = c.query['page'].toIntOrNull() ?? 1;
+    final pageSize = c.query['pageSize'].toIntOrNull() ?? 10;
     return c.json(users.page(page: page, pageSize: pageSize));
   });
 
   app.post('/api/users', (c) async {
-    final data = await c.req.jsonOf<Map<String, dynamic>>();
+    final data = await c.req.json();
     return c.json(users.create(data), statusCode: 201);
   });
 
   app.post('/api/users/bulk', (c) async {
     final watch = Stopwatch()..start();
-    final count = (int.tryParse(c.queryParam('count', '10000')) ?? 10000).clamp(1, 100000).toInt();
+    final count = (c.query['count'].toIntOrNull() ?? 10000).clamp(1, 100000).toInt();
     final result = users.createMany(count);
     await Future<void>.delayed(const Duration(milliseconds: 20));
     watch.stop();
@@ -435,7 +361,7 @@ void main() async {
   });
 
   app.get('/api/users/:id', (c) async {
-    final idNum = int.tryParse(c.param('id'));
+    final idNum = c.param('id').toIntOrNull();
     if (idNum == null) return c.json({'error': 'id 必须是数字'}, statusCode: 400);
     final user = users.find(idNum);
     return user == null ? c.json({'error': 'not found'}, statusCode: 404) : c.json(user);
@@ -446,7 +372,7 @@ void main() async {
   });
 
   app.delete('/api/users/:id', (c) async {
-    final idNum = int.tryParse(c.param('id'));
+    final idNum = c.param('id').toIntOrNull();
     if (idNum == null) return c.json({'error': 'id 必须是数字'}, statusCode: 400);
     return users.delete(idNum) ? c.json({'deleted': true}) : c.json({'error': 'not found'}, statusCode: 404);
   });
@@ -456,7 +382,7 @@ void main() async {
   });
 
   app.post('/api/public-logs', (c) async {
-    final data = await c.req.jsonOf<Map<String, dynamic>>();
+    final data = await c.req.json();
     return c.json(publicLogs.create(data), statusCode: 201);
   });
 
@@ -468,14 +394,12 @@ void main() async {
     return c.json({
       'users': {
         'key': userStorage.key,
-        'version': userStorage.version,
-        'encrypted': true,
+        'encrypted': false,
         'snapshotBytes': _fileBytes(userStoragePath),
         'snapshotPath': userStoragePath,
       },
       'publicLogs': {
         'key': publicStorage.key,
-        'version': publicStorage.version,
         'encrypted': false,
         'snapshotBytes': _fileBytes(publicStoragePath),
         'snapshotPath': publicStoragePath,
@@ -491,7 +415,7 @@ void main() async {
   app.get('/search', (c) => c.json({'q': c.queryParam('q', 'default'), 'page': c.queryParam('page', '1')}));
 
   app.get('/download', (c) {
-    final file = File('example/hello.txt');
+    final file = File('public/hello.txt');
     return c.stream(file.openRead(), headers: {'content-type': 'text/plain'});
   });
 
@@ -509,8 +433,8 @@ void main() async {
     return c.json({'error': 'Internal Server Error'}, statusCode: 500);
   });
 
-  final server = await app.serve(port: port);
+  final server = await app.serve(host: InternetAddress.loopbackIPv4, port: port);
   print('Server started at http://localhost:${server.port}');
-  print('Encrypted user storage snapshot: $userStoragePath');
+  print('User storage snapshot: $userStoragePath');
   print('Plain public log storage snapshot: $publicStoragePath');
 }
