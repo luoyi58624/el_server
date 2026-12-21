@@ -167,6 +167,16 @@ const samples = [
     fields: [['client', 'X-Client', 'web'], ['nickname', '昵称', '小林'], ['notify', '通知开关', 'false']],
     request: ({client, ...data}) => ['/demo/validate/preferences', {method: 'POST', headers: {'X-Client': client}, body: new URLSearchParams(data)}],
   },
+  {
+    id: 'openApi', title: 'OpenAPI 与 Swagger UI', path: '/openapi.json',
+    intro: '发送请求查看 OpenAPI 3.1 文档，或打开 Swagger UI，在查询商品接口中点 Try it out，填写 id 为 42，detail 选 true，再点 Execute。',
+  },
+  {
+    id: 'openApiBody', title: '共享校验规则与接口文档', path: '/demo/catalog', method: 'POST',
+    intro: '商品规则只写一次，同时用于请求校验、请求体文档与响应说明。将价格改成负数，查看 422 错误，再对照 Swagger UI 中的 minimum。',
+    fields: [['body', '商品 · application/json', JSON.stringify({name: '咖啡', price: 18}, null, 2), 'textarea']],
+    request: ({body}) => ['/demo/catalog', json(body)],
+  },
 ];
 
 // 仅给匹配的词元上色，源码和服务端响应始终以纯文本插入。
@@ -393,6 +403,10 @@ function standalone(id, source) {
   if (id === 'range') lines.push("import 'package:el_server/static.dart';");
   if (id === 'storage') lines.push("import 'package:el_storage/el_storage.dart';");
   if (id.startsWith('validate')) lines.push("import 'package:el_validator/el_validator.dart';");
+  if (id.startsWith('openApi')) {
+    lines.push("import 'package:el_openapi/el_openapi.dart';", "import 'package:el_validator/el_validator.dart';");
+    if (id === 'openApiBody') source += "\nElOpenApi(title: '商品 API', version: '1.0.0').mount(app);";
+  }
   lines.push('', 'Future<void> main() async {', '  final app = ElServer();');
   if (id === 'jwt') lines.push(
     "  // 仅用于本机演示。复制终端输出作为 Authorization 请求头。",
@@ -446,6 +460,14 @@ function addExample(example, i, source) {
   anchor.textContent = number(i);
   $('h2', section).textContent = example.title;
   $('.description', section).textContent = example.intro;
+  if (example.id.startsWith('openApi')) {
+    const link = document.createElement('a');
+    link.href = '/docs';
+    link.target = '_blank';
+    link.rel = 'noopener';
+    link.textContent = '打开 Swagger UI ↗';
+    $('.description', section).append(' ', link);
+  }
   const method = $('.endpoint b', section);
   method.textContent = example.method || 'GET';
   method.classList.toggle('post', example.method === 'POST');

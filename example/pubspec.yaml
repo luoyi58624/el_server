@@ -8,6 +8,7 @@ environment:
 
 dependencies:
   dio: ^5.9.0
+  el_openapi: ^0.0.1
   el_server: ^0.0.2
   el_storage: ^1.0.0
   el_validator: ^0.0.1

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:el_openapi/el_openapi.dart';
 import 'package:el_server/auth.dart';
 import 'package:el_server/el_server.dart';
 import 'package:el_server/static.dart';
@@ -308,6 +309,46 @@ abstract final class Demos {
       final data = await c.validateForm(preferences);
       return c.json({...meta, ...data});
     });
+
+    // demo: openApi
+    final productId = v.object({'id': v.int().min(1)}).map((row) => row['id'] as int);
+    app.get(
+      '/demo/catalog/:id',
+      ElOpenApi.operation(
+        summary: '查询商品',
+        tags: ['商品'],
+        params: productId,
+        query: v.object({'detail': v.bool().optional()}),
+        responses: {
+          200: ElApiResponse(
+            '商品信息',
+            schema: v.object({'id': v.int(), 'name': v.string(), 'price': v.number().optional()}),
+          ),
+        },
+        handler: (c, input) =>
+            c.json({'id': input.params, 'name': '咖啡', if (input.query['detail'] == true) 'price': 18}),
+      ),
+    );
+    final docs = ElOpenApi(
+      title: '商品 API',
+      version: '1.0.0',
+      include: (route) => route.path == '/demo/catalog' || route.path.startsWith('/demo/catalog/'),
+    );
+    docs.mount(app); // GET /openapi.json 和 /docs
+
+    // demo: openApiBody
+    final product = v.object({'name': v.string().trim().min(2), 'price': v.number().min(0)}, strict: true);
+    app.post(
+      '/demo/catalog',
+      ElOpenApi.operation(
+        summary: '预览商品',
+        description: '校验并返回商品，不保存到数据库。',
+        tags: ['商品'],
+        json: product,
+        responses: {200: ElApiResponse('预览成功', schema: product)},
+        handler: (c, input) => c.json(input.body),
+      ),
+    );
 
     // demo: end
     // 只读取指定文件中的示例片段，不对外开放源码目录或任意文件路径。
