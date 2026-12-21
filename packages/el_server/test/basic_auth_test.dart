@@ -1,3 +1,4 @@
+import 'package:el_server/auth.dart';
 import 'package:el_server/el_server.dart';
 import 'package:test/test.dart';
 

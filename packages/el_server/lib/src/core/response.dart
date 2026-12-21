@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'body.dart';
 import 'headers.dart';
@@ -11,7 +13,7 @@ class ElResponse {
     Map<String, String>? headers,
     String? contentType,
     Encoding? encoding,
-  }) : body = ElBody(bodyContent, encoding),
+  }) : _body = ElBody(bodyContent, encoding),
        headers = ElHeaders(headers) {
     if (contentType != null) this.headers.putIfAbsent('content-type', () => contentType);
     if (statusCode < 100) {
@@ -26,7 +28,8 @@ class ElResponse {
   final ElHeaders headers;
 
   /// 响应体
-  final ElBody body;
+  ElBody get body => _body;
+  ElBody _body;
 
   /// 原始字节响应
   factory ElResponse.body(Object? body, {int statusCode = 200, Map<String, String>? headers, Encoding? encoding}) {
@@ -96,4 +99,18 @@ class ElResponse {
   Future<String> readAsString([Encoding? encoding]) async {
     return (encoding ?? utf8).decodeStream(read());
   }
+}
+
+/// 仅供传输中间件使用。保留原响应及多值头，避免重新合并上下文中的 Cookie。
+extension ElResponseEncoding on ElResponse {
+  void encodeBody(StreamTransformer<List<int>, List<int>> encoder) {
+    _body = ElBody(read().transform(encoder));
+  }
+}
+
+/// 仅标记升级意图，外层中间件仍可换掉响应；最终由 HTTP 适配层接管连接。
+final class ElWebSocketUpgrade extends ElResponse {
+  ElWebSocketUpgrade(this.onOpen) : super._(101);
+
+  final FutureOr<void> Function(WebSocket socket) onOpen;
 }

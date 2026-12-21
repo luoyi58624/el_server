@@ -54,6 +54,7 @@ class ElContext {
 
   /// 追加的响应头（响应生成时合并）
   ElHeaders? _responseHeaders;
+  ElHeaders? _defaults;
 
   /// 读取路径参数，不存在时抛 [ArgumentError]
   ///
@@ -68,11 +69,14 @@ class ElContext {
     return value;
   }
 
-  /// 读取查询参数，缺失且无默认值时抛 [ArgumentError]
+  /// 按 URL 中的顺序读取全部同名参数，缺失时返回空列表。
+  List<String> queries(String name) => request.queryParametersAll[name] ?? const [];
+
+  /// 读取查询参数，缺失且无默认值时抛出 HTTP 400。
   String queryParam(String name, [String? defaultValue]) {
     final value = query[name];
     if (value == null && defaultValue == null) {
-      throw ArgumentError('ElServer Error: 查询参数 "$name" 不存在');
+      throw ElHttpException(400, 'Missing query parameter: $name');
     }
     return value ?? defaultValue!;
   }
@@ -142,6 +146,11 @@ class ElContext {
 
 /// 分发器维护只读响应视图，响应本身始终由返回值决定。
 extension ElContextDispatch on ElContext {
+  /// 仅补齐缺失的响应头，业务响应、异常响应与超时响应走同一条路径。
+  void defaultHeaders(ElHeaders headers) {
+    (_defaults ??= ElHeaders()).addAll(headers);
+  }
+
   /// 超时后不再接受迟到的业务响应或响应头。
   ElResponse expire() {
     error = ElHttpException(503, 'Request processing timed out');
@@ -153,6 +162,7 @@ extension ElContextDispatch on ElContext {
   ElResponse recordResponse(ElResponse response) {
     if (_timedOut) return _response!;
     if (!identical(_response, response)) {
+      _defaults?.forEach((name, value) => response.headers.putIfAbsent(name, () => value));
       final headers = _responseHeaders;
       headers?.forEach((key, value) {
         if (key == 'set-cookie') {

@@ -96,6 +96,9 @@ class ElRequest {
   /// 查询参数
   Map<String, String> get queryParameters => uri.queryParameters;
 
+  /// 保留每个查询参数的全部值，包括重复值和空字符串。
+  Map<String, List<String>> get queryParametersAll => uri.queryParametersAll;
+
   /// 读取请求体为字符串（一次性）
   Future<String> text() async {
     try {

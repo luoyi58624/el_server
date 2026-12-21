@@ -14,6 +14,26 @@ class _User {
 }
 
 void main() {
+  test('重复查询参数保持顺序、空值与编码，缺省值仅用于不存在的参数', () async {
+    final app = ElServer()
+      ..get('/', (c) {
+        expect(c.queries('tag'), ['a b', '', '中', 'a b']);
+        expect(c.queries('missing'), isEmpty);
+        expect(c.queryParam('empty', 'fallback'), '');
+        return c.text(c.queryParam('missing', 'fallback'));
+      });
+    final response = await app.request('/?tag=a+b&tag=&tag=%E4%B8%AD&tag=a+b&empty');
+    expect(await response.readAsString(), 'fallback');
+  });
+
+  test('缺失必填查询参数返回 400，可由路由错误处理器接管', () async {
+    final app = ElServer()..get('/', (c) => c.text(c.queryParam('id')));
+    expect((await app.request('/')).statusCode, 400);
+    app.onError((e, c) => c.text((e as ElHttpException).message, statusCode: 422));
+    final error = await app.request('/');
+    expect(error.statusCode, 422);
+    expect(await error.readAsString(), contains('id'));
+  });
   test('json 字段、路径和查询参数可直接转换，字段校验由业务决定', () async {
     final app = ElServer()
       ..post('/users/:id', (c) async {

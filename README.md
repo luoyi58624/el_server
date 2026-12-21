@@ -65,6 +65,17 @@ console.log(data.message);
 
 也可以从仓库根目录进入 `example`，运行 `dart pub get` 后直接启动 [bin/hello.dart](example/bin/hello.dart)，无需另建项目。
 
+## 按需导入
+
+普通 REST 接口只需 `package:el_server/el_server.dart`，包含核心路由、通用中间件、表单、文件上传、SSE 和字段转换。
+认证与静态服务不再从该入口导出。以下都是同一个包，按需增加导入即可，无需另装依赖：
+
+```dart
+import 'package:el_server/auth.dart';      // Basic、Bearer、JWT
+import 'package:el_server/static.dart';    // serveStatic、DotFiles
+import 'package:el_server/websocket.dart'; // ElRouter.ws
+```
+
 ## 交互示例
 
 ```sh
@@ -117,6 +128,50 @@ final app = ElServer(
 - `idleTimeout` 默认 15 秒，只作用于两次请求间的空闲 Keep-Alive 连接，设为 null 关闭。
 - `await server.close()` 停止监听并等待在途响应发送完毕，`server.activeRequests` 显示当前请求数。长期 SSE 等连接需要由业务结束，或调用 `close(force: true)` 强制断开。
 
+## 通用中间件与认证
+
+```dart
+app.use(requestId());
+app.use(logger());
+app.use(secureHeaders());
+app.use(compress(minSize: 1024), path: '/public');
+```
+
+- 将 `requestId()` 放在日志之前，日志前缀、`c.requestId` 和响应的 `X-Request-Id` 会使用同一标识。只有网关已覆盖外部请求 ID 时才启用 `trustHeader: true`。
+- `secureHeaders()` 补齐内容类型嗅探、嵌入、来源和窗口隔离相关的响应头，不覆盖业务设置。HSTS、CSP 由应用按部署策略配置。
+- `compress()` 按 Accept-Encoding 协商 gzip，已知长度默认从 1024 字节起压缩，未知长度的文本流可分块压缩。跳过 SSE、范围响应、已有编码和 no-transform。建议仅对适合压缩的公开内容启用。
+
+使用 `auth.dart` 中的 `bearerAuth` 校验普通令牌。下面的 `findUser` 由业务提供，凭据无效时返回 null：
+
+```dart
+app.use(bearerAuth(verify: (token, c) async {
+  final user = await findUser(token);
+  if (user == null) return false;
+  c.set('user', user);
+  return true;
+}), path: '/private');
+```
+
+## SSE 与 WebSocket
+
+```dart
+app.get('/events', (c) {
+  final events = Stream.periodic(const Duration(seconds: 1),
+      (i) => ElSseEvent(id: '$i', event: 'tick', data: {'count': i}));
+  return c.sse(events.take(10));
+});
+
+// 额外导入 package:el_server/websocket.dart
+app.ws('/chat/:room', (c, socket) {
+  socket.listen((message) => socket.add(message));
+});
+```
+
+SSE 字符串按原文发送，其他数据编码为 JSON；可用 `retry: Duration(seconds: 3)` 设置重连间隔。用自建 StreamController 时在 onCancel 中回收定时器或订阅。
+
+`ws` 注册一个 GET 端点，复用路由参数和中间件。只有最终响应仍要求升级时才握手；普通 HTTP 访问返回 400。
+使用真实连接测试 WebSocket，`app.request()` 不提供底层套接字。服务关闭时会通知已升级的客户端离开。
+
 ## 静态资源
 
 ```dart
@@ -164,8 +219,9 @@ group 和 route 均为动态挂载。路由异常优先交给所属模块的 onE
 ```dart
 app.get('/search', (c) async {
   final q = c.queryParam('q', 'default'); // 查询参数（带默认值）
-  final page = c.queryParam('page');
-  return c.json({'q': q, 'page': page});
+  final page = c.queryParam('page'); // 缺失时默认返回 HTTP 400
+  final tags = c.queries('tag'); // ?tag=a&tag=b → ['a', 'b']，缺失返回空列表
+  return c.json({'q': q, 'page': page, 'tags': tags});
 });
 ```
 

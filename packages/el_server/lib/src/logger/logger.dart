@@ -21,11 +21,13 @@ ElMiddleware logger({
 }) {
   return (c, next) async {
     final watch = Stopwatch()..start();
+    final id = c.requestId;
+    final prefix = id == null ? '' : '[$id] ';
 
     if (onRequest != null) {
       await onRequest(c);
     } else {
-      print('<-- ${c.method} ${c.request.uri}');
+      print('$prefix<-- ${c.method} ${c.request.uri}');
     }
 
     final response = await next();
@@ -34,7 +36,7 @@ ElMiddleware logger({
     if (onResponse != null) {
       await onResponse(c, durationMs);
     } else {
-      print('--> ${c.method} ${c.request.uri} ${c.response?.statusCode} ${durationMs}ms');
+      print('$prefix--> ${c.method} ${c.request.uri} ${c.response?.statusCode} ${durationMs}ms');
     }
     return response;
   };

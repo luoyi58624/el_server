@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:el_server/el_server.dart';
+import 'package:el_server/static.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 

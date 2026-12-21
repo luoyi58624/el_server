@@ -15,4 +15,11 @@ Future<void> main() async {
 ```
 
 启动后访问 [http://127.0.0.1:8081/hello](http://127.0.0.1:8081/hello)。
+
+主入口包含通用中间件、表单上传、SSE 和路由。其他能力在同一个包内按需导入：
+
+- `package:el_server/auth.dart`：Basic、Bearer、JWT 认证。
+- `package:el_server/static.dart`：静态文件服务。
+- `package:el_server/websocket.dart`：WebSocket 路由。
+
 完整安装步骤和 API 用法见[仓库文档](https://github.com/luoyi58624/el_server#readme)，也可运行[交互示例](https://github.com/luoyi58624/el_server/tree/main/example)。

@@ -1,7 +1,9 @@
 import 'dart:io';
 
 import 'package:dio/dio.dart';
+import 'package:el_server/auth.dart';
 import 'package:el_server/el_server.dart';
+import 'package:el_server/static.dart';
 import 'package:el_storage/el_storage.dart';
 
 import 'demos.dart';
@@ -227,6 +229,9 @@ void main() async {
   final port = int.tryParse(Platform.environment['PORT'] ?? '') ?? 8080;
   // 示例允许 100 MiB 单文件，完整请求另留 1 MiB 给表单字段和边界。
   final app = ElServer(maxMultipartSize: 101 << 20);
+  app.use(requestId());
+  app.use(secureHeaders());
+  app.use(compress(), path: '/demo/examples');
 
   // ---------- 交互示例和仪表盘（GET / → public/index.html） ----------
   app.use(serveStatic('public', index: 'index.html'));

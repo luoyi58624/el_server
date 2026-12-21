@@ -114,7 +114,7 @@ class ElServer extends ElRouter {
         ? HttpServer.bind(bindHost, port, backlog: backlog ?? 0, shared: shared)
         : HttpServer.bindSecure(bindHost, port, securityContext, backlog: backlog ?? 0, shared: shared));
     server.idleTimeout = idleTimeout;
-    return ElHttpServer._(server, (request) => _onRequest(request, securityContext != null));
+    return ElHttpServer._(server, (request, running) => _onRequest(request, securityContext != null, running));
   }
 
   /// 直接执行匹配结果，不再为每次请求构造一组 handler 包装函数。
@@ -185,14 +185,19 @@ class ElServer extends ElRouter {
     return context.text('Internal Server Error', statusCode: 500);
   }
 
-  Future<void> _onRequest(HttpRequest httpRequest, bool secure) async {
+  Future<void> _onRequest(HttpRequest httpRequest, bool secure, ElHttpServer running) async {
     final httpResponse = httpRequest.response;
     try {
       final response = await handle(ElRequest.fromHttp(httpRequest, secure: secure));
-      httpResponse.statusCode = response.statusCode;
       for (final key in response.headers.keys) {
         httpResponse.headers.set(key, response.headers.getAll(key));
       }
+      if (response is ElWebSocketUpgrade) {
+        final socket = await WebSocketTransformer.upgrade(httpRequest);
+        running._attach(socket, response);
+        return;
+      }
+      httpResponse.statusCode = response.statusCode;
       // SSE 等流式场景关闭缓冲，保证实时推送
       if ((response.headers['content-type'] ?? '').contains('text/event-stream')) {
         httpResponse.bufferOutput = false;
@@ -221,12 +226,12 @@ class ElServer extends ElRouter {
 
 /// 运行中的 HTTP 服务，由 [ElServer.serve] 返回
 class ElHttpServer {
-  ElHttpServer._(this._server, Future<void> Function(HttpRequest) handle) {
+  ElHttpServer._(this._server, Future<void> Function(HttpRequest, ElHttpServer) handle) {
     _server.listen(
       (request) async {
         _active++;
         try {
-          await handle(request);
+          await handle(request, this);
         } finally {
           _active--;
           if (_active == 0) _finishDrain();
@@ -240,6 +245,32 @@ class ElHttpServer {
 
   int _active = 0;
   Completer<void>? _drain;
+  final _sockets = <WebSocket>{};
+  bool _closing = false;
+
+  // 升级后连接已脱离 HttpServer，不再计入 HTTP 请求，也不能依赖 HttpServer.close 回收。
+  void _attach(WebSocket socket, ElWebSocketUpgrade upgrade) {
+    if (_closing) {
+      unawaited(socket.close(WebSocketStatus.goingAway));
+      return;
+    }
+    _sockets.add(socket);
+    unawaited(_watch(socket, upgrade));
+  }
+
+  Future<void> _watch(WebSocket socket, ElWebSocketUpgrade upgrade) async {
+    try {
+      await Future.wait<void>([
+        socket.done.then<void>((_) {}),
+        Future<void>.sync(() => upgrade.onOpen(socket)),
+      ], eagerError: true);
+    } catch (error, stack) {
+      el.w(error, title: 'ElServer WebSocket', stackTrace: stack);
+      await socket.close(WebSocketStatus.internalServerError);
+    } finally {
+      _sockets.remove(socket);
+    }
+  }
 
   /// 包含尚未写完的流式响应。
   int get activeRequests => _active;
@@ -257,8 +288,12 @@ class ElHttpServer {
   /// 监听端口
   int get port => _server.port;
 
-  /// 先停止接收请求，再等待在途响应写完。长连接可使用 force 立即断开。
+  /// 停止接收请求，通知 WebSocket 客户端离开，再等待在途响应写完。
   Future<void> close({bool force = false}) async {
+    _closing = true;
+    for (final socket in _sockets.toList()) {
+      unawaited(socket.close(WebSocketStatus.goingAway));
+    }
     await _server.close(force: force);
     if (force) _finishDrain();
     if (!force && _active > 0) await (_drain ??= Completer<void>()).future;

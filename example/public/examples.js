@@ -310,7 +310,8 @@ function setupDemo(form, example) {
 // 补上独立运行所需的导入和初始化，处理器直接来自正在运行的 Dart 源码。
 function standalone(id, source) {
   const lines = ["import 'dart:io';", "import 'package:el_server/el_server.dart';"];
-  if (id === 'stream') lines.unshift("import 'dart:convert';");
+  if (id === 'jwt') lines.push("import 'package:el_server/auth.dart';");
+  if (id === 'range') lines.push("import 'package:el_server/static.dart';");
   if (id === 'storage') lines.push("import 'package:el_storage/el_storage.dart';");
   lines.push('', 'Future<void> main() async {', '  final app = ElServer();');
   if (id === 'jwt') lines.push(

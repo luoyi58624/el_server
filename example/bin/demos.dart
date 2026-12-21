@@ -1,7 +1,8 @@
-import 'dart:convert';
 import 'dart:io';
 
+import 'package:el_server/auth.dart';
 import 'package:el_server/el_server.dart';
+import 'package:el_server/static.dart';
 import 'package:el_storage/el_storage.dart';
 
 import 'hello.dart' show hello;
@@ -121,11 +122,11 @@ abstract final class Demos {
 
     // demo: stream
     app.get('/demo/stream', (c) {
-      final lines = Stream.periodic(
+      final events = Stream.periodic(
         const Duration(milliseconds: 400),
-        (i) => utf8.encode('data: event ${i + 1}\n\n'),
+        (i) => ElSseEvent(id: '$i', data: 'event ${i + 1}'),
       ).take(4);
-      return c.stream(lines, headers: {'content-type': 'text/event-stream; charset=utf-8'});
+      return c.sse(events);
     });
 
     // demo: storage
