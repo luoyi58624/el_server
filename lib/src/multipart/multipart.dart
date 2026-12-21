@@ -5,6 +5,8 @@ import 'dart:typed_data';
 import 'package:el_server/el_server.dart';
 import 'package:path/path.dart' as p;
 
+import '../core/body.dart' show ElBodyLimit;
+
 /// 解析后的 multipart/form-data 数据：文本字段与上传文件。
 ///
 /// 同名多值用列表保存，[field] / [file] 取首个。
@@ -91,28 +93,19 @@ extension ElMultipartRequest on ElRequest {
   /// 解析 multipart/form-data 请求体。
   ///
   /// - [maxFileSize]：单个文件大小上限（字节）
-  /// - [maxTotalSize]：总上传大小上限（字节）
+  /// - [maxTotalSize]：完整请求体上限（含边界和头，字节），只能收紧服务端限制
   /// - [allowedMimeTypes]：允许的 MIME 类型，支持通配（如 `image/*`）
   ///
-  /// Content-Type 不是 multipart/form-data 或缺少 boundary 时抛 [FormatException]；
-  /// 超过大小/类型限制时抛 [Exception]。
+  /// 格式错误返回 400，超限返回 413，不支持的媒体类型返回 415。
   Future<ElMultipartFormData> multipart({int? maxFileSize, int? maxTotalSize, List<String>? allowedMimeTypes}) async {
-    final contentType = headers['content-type'] ?? '';
-    final mediaType = contentType.split(';').first.trim().toLowerCase();
-    if (mediaType != 'multipart/form-data') {
-      throw FormatException(
-        'ElServer Error: 期望 Content-Type 为 multipart/form-data，当前为 ${contentType.isEmpty ? '(empty)' : contentType}',
-      );
+    if (mediaType != 'multipart/form-data') throw ElHttpException(415, 'Expected multipart/form-data');
+    if (maxTotalSize != null) body.restrictTo(maxTotalSize, declaredLength: raw?.contentLength);
+    try {
+      final boundary = _extractBoundary(headers['content-type']!);
+      return _parseMultipart(await bytes(), boundary, maxFileSize: maxFileSize, allowedMimeTypes: allowedMimeTypes);
+    } on FormatException {
+      throw ElHttpException(400, 'Invalid multipart body');
     }
-    final boundary = _extractBoundary(contentType);
-    final body = await bytes();
-    return _parseMultipart(
-      body,
-      boundary,
-      maxFileSize: maxFileSize,
-      maxTotalSize: maxTotalSize,
-      allowedMimeTypes: allowedMimeTypes,
-    );
   }
 
   /// 从 Content-Type 提取 boundary，校验合法性（RFC 2046）
@@ -136,24 +129,21 @@ extension ElMultipartRequest on ElRequest {
   }
 }
 
-/// 搜索 [pattern] 在 [bytes] 中从 [start] 起的首次出现位置，未找到返回 -1
 /// 解析 multipart body 字节流
 ElMultipartFormData _parseMultipart(
   Uint8List body,
   String boundary, {
   int? maxFileSize,
-  int? maxTotalSize,
   List<String>? allowedMimeTypes,
 }) {
   final delimiter = utf8.encode('--$boundary');
   final fields = <String, List<String>>{};
   final files = <String, List<ElUploadedFile>>{};
-  var totalSize = 0;
 
   var offset = 0;
   while (true) {
     final start = _indexOf(body, delimiter, offset);
-    if (start < 0) break;
+    if (start < 0) throw FormatException('缺少 multipart 分隔符');
 
     var pos = start + delimiter.length;
     // 结束标记 '--'
@@ -180,15 +170,11 @@ ElMultipartFormData _parseMultipart(
       throw FormatException('ElServer Error: multipart part 缺少结束边界');
     }
     var contentEnd = next;
-    if (contentEnd >= 2 && body[contentEnd - 2] == 0x0D && body[contentEnd - 1] == 0x0A) {
+    if (contentEnd >= contentStart + 2 && body[contentEnd - 2] == 0x0D && body[contentEnd - 1] == 0x0A) {
       contentEnd -= 2;
     }
-    final content = body.sublist(contentStart, contentEnd);
-
-    totalSize += content.length;
-    if (maxTotalSize != null && totalSize > maxTotalSize) {
-      throw Exception('ElServer Error: 上传总大小超过限制 $maxTotalSize 字节');
-    }
+    if (contentEnd < contentStart) throw FormatException('无效的 multipart 内容');
+    final content = Uint8List.sublistView(body, contentStart, contentEnd);
 
     final name = _dispositionValue(headerBlock, 'name');
     final originalFilename = _dispositionValue(headerBlock, 'filename');
@@ -199,17 +185,22 @@ ElMultipartFormData _parseMultipart(
     if (originalFilename != null) {
       // 文件 part
       if (maxFileSize != null && content.length > maxFileSize) {
-        throw Exception('ElServer Error: 文件 "$originalFilename" 超过大小限制 $maxFileSize 字节');
+        throw ElHttpException(413, 'File Too Large');
       }
       final mime = _headerValue(headerBlock, 'content-type') ?? 'application/octet-stream';
       if (allowedMimeTypes != null && !_mimeAllowed(mime, allowedMimeTypes)) {
-        throw Exception('ElServer Error: 文件 "$originalFilename" 的 MIME 类型 $mime 不允许');
+        throw ElHttpException(415, 'Unsupported file type');
       }
       final filename = _sanitizeFilename(originalFilename);
       files
           .putIfAbsent(name, () => [])
           .add(
-            ElUploadedFile(filename: filename, originalFilename: originalFilename, contentType: mime, bytes: content),
+            ElUploadedFile(
+              filename: filename,
+              originalFilename: originalFilename,
+              contentType: mime,
+              bytes: Uint8List.fromList(content),
+            ),
           );
     } else {
       fields.putIfAbsent(name, () => []).add(utf8.decode(content));

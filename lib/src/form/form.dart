@@ -61,23 +61,23 @@ extension ElFormRequest on ElRequest {
   /// 解析请求体为表单数据。
   ///
   /// 要求 Content-Type 为 `application/x-www-form-urlencoded`（可带 charset 参数），
-  /// 否则抛 [FormatException]；请求体为空时返回空表单。
+  /// 否则返回 415；请求体为空时返回空表单。
   ///
   /// ```dart
   /// final form = await c.req.formData();
   /// ```
   Future<ElFormData> formData() async {
-    final contentType = headers['content-type'] ?? '';
-    if (!contentType.contains('application/x-www-form-urlencoded')) {
-      throw FormatException(
-        'ElServer Error: 期望 Content-Type 为 application/x-www-form-urlencoded，当前为 ${contentType.isEmpty ? '(empty)' : contentType}',
-      );
+    if (mediaType != 'application/x-www-form-urlencoded') {
+      throw ElHttpException(415, 'Expected form data');
     }
 
     final body = await text();
-    if (body.isEmpty) return ElFormData({});
-
-    // 自动处理 URL 编码（+ 为空格、percent-encoding 解码）
-    return ElFormData(Uri.splitQueryString(body));
+    try {
+      return ElFormData(Uri.splitQueryString(body));
+    } on FormatException {
+      throw ElHttpException(400, 'Invalid form data');
+    } on ArgumentError {
+      throw ElHttpException(400, 'Invalid form data');
+    }
   }
 }

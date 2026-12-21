@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'http_exception.dart';
+
 /// 消息体的字节流包装，共享"一次性读取"语义：请求体只能读一次，
 /// 响应体也只能写一次（由 [ElBody.read] 消费后即失效）。
 class ElBody {
@@ -8,6 +10,7 @@ class ElBody {
 
   /// 剩余的可读字节流，读取后置空
   Stream<List<int>>? _stream;
+  int? _limit;
 
   /// 用于编码字符串的编码器，默认为 UTF-8
   final Encoding? encoding;
@@ -49,6 +52,28 @@ class ElBody {
       throw StateError('ElServer Error: body 只能读取一次');
     }
     _stream = null;
-    return stream;
+    final limit = _limit;
+    return limit == null ? stream : _bounded(stream, limit);
+  }
+
+  // 未知长度（如 chunked）也在交给解码器之前限流，超限立即取消订阅。
+  static Stream<List<int>> _bounded(Stream<List<int>> stream, int limit) async* {
+    var remaining = limit;
+    await for (final chunk in stream) {
+      remaining -= chunk.length;
+      if (remaining < 0) throw ElHttpException(413, 'Payload Too Large');
+      yield chunk;
+    }
+  }
+}
+
+/// 仅供框架内部在分发前或解析前收紧限制。响应体不受影响。
+extension ElBodyLimit on ElBody {
+  void restrictTo(int limit, {int? declaredLength}) {
+    RangeError.checkNotNegative(limit, 'limit');
+    if (_limit == null || limit < _limit!) _limit = limit;
+    if ((contentLength ?? -1) > _limit! || (declaredLength ?? -1) > _limit!) {
+      throw ElHttpException(413, 'Payload Too Large');
+    }
   }
 }

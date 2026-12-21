@@ -301,7 +301,8 @@ class _PublicLogStore {
 /// - 本地 API 演示（ElStorage 持久化 users CRUD + 明文 public_logs）
 void main() async {
   final port = int.tryParse(Platform.environment['PORT'] ?? '') ?? 8080;
-  final app = ElServer();
+  // 示例允许 100 MiB 单文件，完整请求另留 1 MiB 给表单字段和边界。
+  final app = ElServer(maxMultipartSize: 101 << 20);
 
   // ---------- 仪表盘静态页面（GET / → public/index.html） ----------
   app.use(serveStatic('public', index: 'index.html'));
@@ -496,12 +497,17 @@ void main() async {
 
   app.get('/old', (c) => c.redirect('/hello'));
 
-  final api = ElServer()..get('/version', (c) => c.json({'version': '0.0.2'}));
+  final api = ElRouter()..get('/version', (c) => c.json({'version': '0.0.2'}));
   app.route('/api', api); // GET /api/version
 
   app.notFound((c) => c.json({'error': 'Not Found'}, statusCode: 404));
 
-  app.onError((error, c) => c.json({'error': '$error'}, statusCode: 500));
+  app.onError((error, c) {
+    if (error is ElHttpException) {
+      return c.json({'error': error.message}, statusCode: error.statusCode, headers: error.headers);
+    }
+    return c.json({'error': 'Internal Server Error'}, statusCode: 500);
+  });
 
   final server = await app.serve(port: port);
   print('Server started at http://localhost:${server.port}');

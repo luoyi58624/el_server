@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'headers.dart';
 import 'request.dart';
 import 'response.dart';
 
@@ -25,7 +26,7 @@ class ElContext {
   String get path => request.path;
 
   /// 请求头
-  Map<String, String> get headers => request.headers;
+  ElHeaders get headers => request.headers;
 
   /// 查询参数
   Map<String, String> get query => request.queryParameters;
@@ -47,7 +48,7 @@ class ElContext {
   late final Map<String, Object> _variables = {};
 
   /// 追加的响应头（响应生成时合并）
-  Map<String, String>? _responseHeaders;
+  ElHeaders? _responseHeaders;
 
   /// 读取路径参数，不存在时抛 [ArgumentError]
   ///
@@ -81,9 +82,18 @@ class ElContext {
 
   /// 为本次请求添加响应头，即使中间件替换响应也会保留。
   void header(String key, String value) {
-    (_responseHeaders ??= {})[key] = value;
-    _response?.headers[key] = value;
+    final pending = _responseHeaders ??= ElHeaders();
+    if (key.toLowerCase() == 'set-cookie') {
+      pending.add(key, value);
+      _response?.headers.add(key, value);
+    } else {
+      pending[key] = value;
+      _response?.headers[key] = value;
+    }
   }
+
+  /// 写入独立的 Set-Cookie 头；过期时间、路径等使用 dart:io 的 Cookie 配置。
+  void cookie(Cookie cookie) => header('set-cookie', cookie.toString());
 
   /// JSON 响应
   ElResponse json(Object? body, {int statusCode = 200, Map<String, String>? headers}) {
@@ -129,7 +139,15 @@ extension ElContextDispatch on ElContext {
   ElResponse recordResponse(ElResponse response) {
     if (!identical(_response, response)) {
       final headers = _responseHeaders;
-      if (headers != null) response.headers.addAll(headers);
+      headers?.forEach((key, value) {
+        if (key == 'set-cookie') {
+          for (final cookie in headers.getAll(key)) {
+            response.headers.add(key, cookie);
+          }
+        } else {
+          response.headers[key] = value;
+        }
+      });
       _response = response;
     }
     return response;

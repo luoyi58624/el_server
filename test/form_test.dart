@@ -42,10 +42,10 @@ void main() {
     expect(jsonDecode(await res.readAsString()), {'name': 'John Doe', 'city': '北京', 'note': 'a&b'});
   });
 
-  test('content-type 错误抛 FormatException（走 500）', () async {
+  test('content-type 错误返回 415', () async {
     final app = appWithRoute();
     final res = await app.request('/login', method: 'POST', headers: {'content-type': 'text/plain'}, body: 'a=1');
-    expect(res.statusCode, 500);
+    expect(res.statusCode, 415);
   });
 
   test('空 body 返回空表单', () async {

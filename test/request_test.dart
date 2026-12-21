@@ -54,19 +54,19 @@ void main() {
     expect(await res.readAsString(), contains('1000000'));
   });
 
-  test('body 非法 JSON 抛 FormatException（500）', () async {
+  test('body 非法 JSON 返回 400', () async {
     final app = ElServer()..post('/echo', (c) async => c.json(await c.req.json()));
     final res = await app.request('/echo', method: 'POST', body: '{not json');
-    expect(res.statusCode, 500);
+    expect(res.statusCode, 400);
   });
 
-  test('类型不匹配 cast 抛错（500）', () async {
+  test('JSON 顶层类型不匹配返回 400', () async {
     final app = ElServer()
       ..post('/echo', (c) async {
         final n = await c.req.jsonOf<int>();
         return c.json({'n': n});
       });
     final res = await app.request('/echo', method: 'POST', body: '"not-int"');
-    expect(res.statusCode, 500);
+    expect(res.statusCode, 400);
   });
 }

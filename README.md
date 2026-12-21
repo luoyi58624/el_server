@@ -71,7 +71,7 @@ app.group('/api', (api) {
 分组同步注册，可嵌套。先执行前缀中间件，再按列表顺序执行当前路由的中间件。
 同一方法的等价路径（如 /users/:id 与 /users/:name）注册时抛出 StateError。
 路径存在但方法不匹配时返回 405 和 Allow；路径不存在时才调用 notFound。
-group 和 route 使用注册时的路由快照，onError 和 notFound 由主应用配置。
+group 和 route 均为动态挂载。路由异常优先交给所属模块的 onError，未设置时逐级回退；404 可在子模块内用 notFound 单独处理。
 
 ## 请求
 
@@ -86,6 +86,39 @@ app.get('/search', (c) async {
 - `c.req.json()` / `c.req.text()`：读取请求体（一次性）
 - `c.method` / `c.path` / `c.query` / `c.headers`：请求信息
 - `c.raw`：底层 `HttpRequest`（WebSocket 升级等）
+
+### 请求体限制
+
+默认普通请求 1 MiB，multipart/form-data 10 MiB。按字节计，可在启动时修改：
+
+```dart
+final app = ElServer(maxBodySize: 2 << 20, maxMultipartSize: 16 << 20);
+```
+
+长度已知且超限时在分发前拒绝；未知长度在读取过程中逐块计数，超限立即停止。
+限制适用于框架请求体（包括 c.req.body.read()），直接读取 c.raw 不经过该限制。
+multipart 的 maxTotalSize 只会收紧上限，按完整请求计算，包含边界和头。
+通过总量检查的内容仍在内存中解析，maxFileSize 在拆分文件时检查。
+
+非法 UTF-8、JSON 语法错误或顶层类型不符默认返回 400，超限返回 413，媒体类型不符返回 415。
+json() 接受 application/json、+json 及未指定 Content-Type 的请求。
+自定义 onError 时请保留 ElHttpException 的状态码和响应头。
+
+### 多值 Header 和 Cookie
+
+ElHeaders 兼容 Map<String, String>，键名不区分大小写。下标读取首值、赋值覆盖；add 追加，getAll 读取全部值。
+c.header 对 Set-Cookie 追加，对其他字段覆盖。Cookie 来自 dart:io。
+
+```dart
+app.get('/settings', (c) {
+  final cookies = c.req.cookies;
+  c.cookie(Cookie('theme', 'dark')..path = '/');
+  c.cookie(Cookie('lang', 'zh')..path = '/');
+  final response = c.json({'count': cookies.length});
+  response.headers.add('Vary', 'Origin');
+  return response;
+});
+```
 
 ## 中间件
 
@@ -119,20 +152,29 @@ app.use((c, next) => c.json({'error': 'blocked'}, statusCode: 403));
 app.notFound((c) => c.json({'error': 'not found'}, statusCode: 404));
 
 app.onError((error, c) {
-  return c.json({'error': '$error'}, statusCode: 500);
+  if (error is ElHttpException) {
+    return c.json({'error': error.message}, statusCode: error.statusCode, headers: error.headers);
+  }
+  return c.json({'error': 'Internal Server Error'}, statusCode: 500);
 });
 ```
 
 错误在中间件链内捕获，外层中间件的 after 阶段仍会执行（可在 `c.error` 中检查错误）。
 
-## 子应用与响应
+## 独立路由与响应
+
+迁移说明：ElRouter 现在是注册对象，原来的 add、match、allowedMethods 及 ElMatchResult 不再公开。
+使用 get、post 等方法注册，通过 app.request() 测试，routes 查看路由表。
+注册方法返回 ElRouter；需要继续调用 serve 或 request 时请保留 ElServer 变量或使用级联操作符。
+同一模块可挂载到不同前缀。循环、重复挂载或任何端点冲突均抛出 StateError。
 
 ```dart
-final api = ElServer()
+final api = ElRouter()
   ..use(auth)
   ..get('/users', (c) => c.json({'users': []}));
 
-final app = ElServer()..route('/api/v1', api); // GET /api/v1/users
+final app = ElServer()..route('/api/v1', api);
+api.get('/roles', (c) => c.json([])); // 挂载后立即添加 GET /api/v1/roles
 ```
 
 ```dart

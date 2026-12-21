@@ -1,15 +1,19 @@
 import 'dart:convert';
 
 import 'body.dart';
+import 'headers.dart';
 
 /// HTTP 响应对象，由 [ElServer] 的 handler 返回或经 [ElContext] 的响应方法创建。
-///
-/// 头部为单值 Map（首版），Set-Cookie 等场景可经 [headers] 写入后在
-/// serve() 层特殊处理。
 class ElResponse {
-  ElResponse._(this.statusCode, {Object? bodyContent, Map<String, String>? headers, Encoding? encoding})
-    : body = ElBody(bodyContent, encoding),
-      headers = headers ?? {} {
+  ElResponse._(
+    this.statusCode, {
+    Object? bodyContent,
+    Map<String, String>? headers,
+    String? contentType,
+    Encoding? encoding,
+  }) : body = ElBody(bodyContent, encoding),
+       headers = ElHeaders(headers) {
+    if (contentType != null) this.headers.putIfAbsent('content-type', () => contentType);
     if (statusCode < 100) {
       throw ArgumentError('ElServer Error: 无效的 HTTP 状态码 $statusCode');
     }
@@ -19,14 +23,14 @@ class ElResponse {
   final int statusCode;
 
   /// 响应头
-  final Map<String, String> headers;
+  final ElHeaders headers;
 
   /// 响应体
   final ElBody body;
 
   /// 原始字节响应
   factory ElResponse.body(Object? body, {int statusCode = 200, Map<String, String>? headers, Encoding? encoding}) {
-    return ElResponse._(statusCode, bodyContent: body, headers: {...?headers}, encoding: encoding);
+    return ElResponse._(statusCode, bodyContent: body, headers: headers, encoding: encoding);
   }
 
   /// JSON 响应，Content-Type 为 application/json
@@ -34,7 +38,8 @@ class ElResponse {
     return ElResponse._(
       statusCode,
       bodyContent: jsonEncode(body),
-      headers: {'content-type': 'application/json', ...?headers},
+      contentType: 'application/json',
+      headers: headers,
       encoding: encoding,
     );
   }
@@ -44,7 +49,8 @@ class ElResponse {
     return ElResponse._(
       statusCode,
       bodyContent: text,
-      headers: {'content-type': 'text/plain; charset=utf-8', ...?headers},
+      contentType: 'text/plain; charset=utf-8',
+      headers: headers,
       encoding: encoding,
     );
   }
@@ -54,14 +60,15 @@ class ElResponse {
     return ElResponse._(
       statusCode,
       bodyContent: html,
-      headers: {'content-type': 'text/html; charset=utf-8', ...?headers},
+      contentType: 'text/html; charset=utf-8',
+      headers: headers,
       encoding: encoding,
     );
   }
 
   /// 流式响应（文件下载、SSE 等）
   factory ElResponse.stream(Stream<List<int>> body, {int statusCode = 200, Map<String, String>? headers}) {
-    return ElResponse._(statusCode, bodyContent: body, headers: {...?headers});
+    return ElResponse._(statusCode, bodyContent: body, headers: headers);
   }
 
   /// 404 响应

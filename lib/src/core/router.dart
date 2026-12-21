@@ -1,17 +1,20 @@
-import 'handler.dart';
+part of 'server.dart';
 
 /// 路由条目，注册在路由树上的 handler 描述。
 ///
 /// [method] 为 'ALL' 时表示中间件，否则为具体 HTTP 方法。
 /// [handler] 的类型由 [method] 决定：'ALL' 为 [ElMiddleware]，否则为 [ElHandler]。
 class ElRouteEntry {
-  ElRouteEntry({
+  ElRouteEntry._({
+    required this._owners,
     required this.method,
     required this.path,
     required this.handler,
     required this.paramNames,
     this.middleware = const [],
   });
+
+  final List<ElRouter> _owners;
 
   /// HTTP 方法，'ALL' 表示中间件
   final String method;
@@ -29,135 +32,184 @@ class ElRouteEntry {
   final List<ElMiddleware> middleware;
 }
 
-/// 路由匹配结果
-class ElMatchResult {
-  ElMatchResult(this.entries, this.captured);
-
-  /// 按执行顺序排列的条目：先 'ALL'（中间件，祖先节点在前），后具体方法的 handler
-  final List<ElRouteEntry> entries;
-
-  /// 位置序捕获的参数值（与各条目自己的 [ElRouteEntry.paramNames] 对应）
-  final List<String> captured;
-}
-
-/// 分段路由树。每种 HTTP 方法独立匹配，优先级为静态段、参数段、通配段。
-/// 中间件按路径前缀单独收集，不因路由回溯或 404 丢失。
+/// 独立路由模块。挂载后新增的路由和中间件同步生效，允许挂载到多个前缀。
 class ElRouter {
-  final _roots = <String, _ElNode>{};
+  final _matcher = _Matcher();
   final _routes = <ElRouteEntry>[];
+  final _parents = <({String prefix, WeakReference<ElRouter> router})>[];
+  final _children = <String, List<ElRouter>>{};
+  ElHandler? _notFoundHandler;
+  ElErrorHandler? _errorHandler;
 
-  /// 全部已注册的路由条目（只读）
+  /// 全部已注册的路由（用于 OpenAPI 生成等）
   List<ElRouteEntry> get routes => List.unmodifiable(_routes);
 
-  /// 注册路由或中间件。通配符只能放在最后一段。
-  void add(String method, String path, Object handler, {List<ElMiddleware> middleware = const []}) {
-    if (method == 'ALL' && middleware.isNotEmpty) throw ArgumentError('前缀中间件不能配置路由级中间件');
-    final segments = _segments(path);
-    final names = <String>[];
-    var node = _roots.putIfAbsent(method, _ElNode.new);
-    for (var i = 0; i < segments.length; i++) {
-      final segment = segments[i];
-      if (segment.startsWith('*')) {
-        if (i != segments.length - 1) throw ArgumentError.value(path, 'path', '通配符必须位于末尾');
-        // 中间件本身就覆盖子路径，/api/* 与 /api 作用域相同。
-        if (method != 'ALL') node = node.wildcardChild ??= _ElNode();
-        if (segment.length > 1) names.add(segment.substring(1));
-      } else if (segment.startsWith(':')) {
-        names.add(segment.substring(1));
-        node = node.paramChild ??= _ElNode();
-      } else {
-        node = node.staticChildren.putIfAbsent(segment, _ElNode.new);
-      }
+  /// 注册 GET 路由。[middleware] 在前缀中间件之后按列表顺序执行，仅作用于当前路由。
+  ///
+  /// 路径支持参数 `:id` 与通配 `*` / `*filepath`：
+  /// ```dart
+  /// app.get('/users/:id', (c) => c.json({'id': c.param('id')}));
+  /// app.get('/files/*', (c) => c.text('file'));
+  /// ```
+  ElRouter get(String path, ElHandler handler, {List<ElMiddleware> middleware = const []}) =>
+      _add('GET', path, handler, middleware);
+
+  /// 注册 POST 路由
+  ElRouter post(String path, ElHandler handler, {List<ElMiddleware> middleware = const []}) =>
+      _add('POST', path, handler, middleware);
+
+  /// 注册 PUT 路由
+  ElRouter put(String path, ElHandler handler, {List<ElMiddleware> middleware = const []}) =>
+      _add('PUT', path, handler, middleware);
+
+  /// 注册 DELETE 路由
+  ElRouter delete(String path, ElHandler handler, {List<ElMiddleware> middleware = const []}) =>
+      _add('DELETE', path, handler, middleware);
+
+  /// 注册 PATCH 路由
+  ElRouter patch(String path, ElHandler handler, {List<ElMiddleware> middleware = const []}) =>
+      _add('PATCH', path, handler, middleware);
+
+  /// 注册 HEAD 路由（未注册时 HEAD 请求自动降级为 GET）
+  ElRouter head(String path, ElHandler handler, {List<ElMiddleware> middleware = const []}) =>
+      _add('HEAD', path, handler, middleware);
+
+  /// 注册 OPTIONS 路由
+  ElRouter options(String path, ElHandler handler, {List<ElMiddleware> middleware = const []}) =>
+      _add('OPTIONS', path, handler, middleware);
+
+  /// 注册中间件，[path] 为 '*' 时作用于所有请求，否则作用于该路径及其全部子路径
+  ///
+  /// ```dart
+  /// app.use((c, next) {
+  ///   print('${c.method} ${c.path}');
+  ///   return next();
+  /// });
+  /// app.use(myAuth, path: '/api');
+  /// ```
+  ElRouter use(ElMiddleware middleware, {String path = '*'}) => _add('ALL', path, middleware);
+
+  /// 自定义 404 处理
+  ElRouter notFound(ElHandler handler) {
+    _notFoundHandler = handler;
+    return this;
+  }
+
+  /// 自定义错误处理
+  ElRouter onError(ElErrorHandler handler) {
+    _errorHandler = handler;
+    return this;
+  }
+
+  /// 同步配置子路由，作用域与直接调用 [route] 相同。
+  ElRouter group(String prefix, void Function(ElRouter group) configure) {
+    final group = ElRouter();
+    configure(group);
+    return route(prefix, group);
+  }
+
+  /// 动态挂载。拒绝循环引用及重复挂载；任意端点冲突时整个操作失败。
+  ElRouter route(String basePath, ElRouter child) {
+    final parts = _Matcher._segments(basePath);
+    if (parts.any((s) => s.startsWith('*'))) throw ArgumentError.value(basePath, 'basePath');
+    final prefix = parts.isEmpty ? '' : '/${parts.join('/')}';
+    if (child._contains(this)) throw StateError('不能循环挂载路由');
+    if (_children[prefix]?.contains(child) ?? false) throw StateError('重复挂载：$prefix');
+
+    final pending = _Registration();
+    for (final entry in child._routes) {
+      _stage(pending, entry.method, _join(prefix, entry.path), entry.handler, entry.middleware, entry._owners);
     }
-    if (method != 'ALL' && node.entries.isNotEmpty) {
-      throw StateError('重复路由：$method $path 与已注册的 ${node.entries.last.path} 冲突');
+    pending.commit();
+    (_children[prefix] ??= []).add(child);
+    child._parents.add((prefix: prefix, router: WeakReference(this)));
+    return this;
+  }
+
+  bool _contains(ElRouter router) =>
+      identical(this, router) || _children.values.any((children) => children.any((child) => child._contains(router)));
+
+  static String _join(String prefix, String path) => path.startsWith('/') ? prefix + path : '$prefix/$path';
+
+  ElRouter _add(String method, String path, Object handler, [List<ElMiddleware> middleware = const []]) {
+    final pending = _Registration();
+    _stage(pending, method, path, handler, middleware.isEmpty ? const [] : List.unmodifiable(middleware), const []);
+    pending.commit();
+    return this;
+  }
+
+  // 在注册阶段向各挂载点增量传播，不在请求路径上遍历或重建路由树。
+  void _stage(
+    _Registration pending,
+    String method,
+    String path,
+    Object handler,
+    List<ElMiddleware> middleware,
+    List<ElRouter> nested,
+  ) {
+    final node = _matcher.target(method, path);
+    if (method != 'ALL' && (node.entries.isNotEmpty || !pending.targets.add(node))) {
+      throw StateError('重复路由：$method $path');
     }
-    final entry = ElRouteEntry(
+    final owners = [...nested, this];
+    final entry = ElRouteEntry._(
       method: method,
       path: path,
       handler: handler,
-      paramNames: List.unmodifiable(names),
-      middleware: middleware.isEmpty ? const [] : List.unmodifiable(middleware),
+      owners: owners,
+      paramNames: List.unmodifiable([
+        for (final segment in _Matcher._segments(path))
+          if (segment.startsWith(':') || (segment.startsWith('*') && segment.length > 1)) segment.substring(1),
+      ]),
+      middleware: middleware,
     );
-    _routes.add(entry);
-    // 注册时展开端点中间件，匹配时直接复用；它们不进入前缀树或公开路由表。
-    for (final fn in entry.middleware) {
-      node.entries.add(ElRouteEntry(method: 'ALL', path: path, handler: fn, paramNames: const []));
+    pending.actions.add(() {
+      _routes.add(entry);
+      for (final fn in middleware) {
+        node.entries.add(ElRouteEntry._(method: 'ALL', path: path, handler: fn, owners: owners, paramNames: const []));
+      }
+      node.entries.add(entry);
+    });
+    _parents.removeWhere((link) => link.router.target == null);
+    for (final link in _parents) {
+      link.router.target?._stage(pending, method, _join(link.prefix, path), handler, middleware, owners);
     }
-    node.entries.add(entry);
   }
 
-  /// HEAD 优先匹配显式路由，未命中再尝试 GET。未命中端点时仍保留前缀中间件，由服务器处理 404 或 405。
-  ElMatchResult? match(String method, String path) {
-    final segments = _segments(path);
-    final entries = <ElRouteEntry>[];
-    _roots['ALL']?.collect(segments, 0, entries);
-    final captured = <String>[];
-    var route = method == 'ALL' ? null : _roots[method]?.find(segments, 0, captured);
-    if (method == 'HEAD') route ??= _roots['GET']?.find(segments, 0, captured);
-    if (route != null) entries.addAll(route.entries);
-    return entries.isEmpty ? null : ElMatchResult(entries, captured);
-  }
-
-  /// 返回当前路径支持的方法，GET 隐含 HEAD。仅在没有命中端点时查询。
-  Set<String> allowedMethods(String path) {
-    final segments = _segments(path);
-    final allowed = <String>{};
-    for (final MapEntry(key: method, value: root) in _roots.entries) {
-      if (method == 'ALL' || root.find(segments, 0, null) == null) continue;
-      allowed.add(method);
-      if (method == 'GET') allowed.add('HEAD');
+  // 仅 404 需要检查子路由的兜底处理器。更深的挂载点优先。
+  List<ElRouter>? _fallback(List<String> path) {
+    List<ElRouter>? result;
+    var longest = -1;
+    for (final mount in _children.entries) {
+      final parts = _Matcher._segments(mount.key);
+      if (parts.length > path.length || parts.length <= longest) continue;
+      var matches = true;
+      for (var i = 0; i < parts.length; i++) {
+        if (parts[i].startsWith(':') ? path[i].isEmpty : parts[i] != path[i]) {
+          matches = false;
+          break;
+        }
+      }
+      if (!matches) continue;
+      for (final child in mount.value) {
+        final chain = child._fallback(path.sublist(parts.length));
+        if (chain != null) {
+          result = [...chain, this];
+          longest = parts.length;
+          break;
+        }
+      }
     }
-    return allowed;
-  }
-
-  /// 将路径拆分为段，忽略首尾的空段（'/' 与空路径均返回 []）
-  static List<String> _segments(String path) {
-    if (path.isEmpty || path == '/') return const [];
-    final segs = path.split('/');
-    var start = segs.first.isEmpty ? 1 : 0;
-    var end = segs.length;
-    if (segs.last.isEmpty && segs.length > 1) end -= 1;
-    if (start == 0 && end == segs.length) return segs;
-    if (start >= end) return const [];
-    return segs.sublist(start, end);
+    return result ?? (_notFoundHandler == null ? null : [this]);
   }
 }
 
-class _ElNode {
-  final staticChildren = <String, _ElNode>{};
-  _ElNode? paramChild;
-  _ElNode? wildcardChild;
-  final entries = <ElRouteEntry>[];
-
-  /// 收集匹配前缀，静态和参数前缀可以同时生效。
-  void collect(List<String> segments, int index, List<ElRouteEntry> result) {
-    if (entries.isNotEmpty) result.addAll(entries);
-    if (index == segments.length) return;
-    final segment = segments[index];
-    staticChildren[segment]?.collect(segments, index + 1, result);
-    if (segment.isNotEmpty) paramChild?.collect(segments, index + 1, result);
-  }
-
-  _ElNode? find(List<String> segments, int index, List<String>? captured) {
-    if (index == segments.length) {
-      if (entries.isNotEmpty) return this;
-    } else {
-      final segment = segments[index];
-      final exact = staticChildren[segment]?.find(segments, index + 1, captured);
-      if (exact != null) return exact;
-
-      if (paramChild != null && segment.isNotEmpty) {
-        captured?.add(segment);
-        final match = paramChild!.find(segments, index + 1, captured);
-        if (match != null) return match;
-        captured?.removeLast();
-      }
+class _Registration {
+  final targets = <_ElNode>{};
+  final actions = <void Function()>[];
+  void commit() {
+    for (final action in actions) {
+      action();
     }
-    final wildcard = wildcardChild;
-    if (captured != null && wildcard != null && wildcard.entries.last.paramNames.length > captured.length) {
-      captured.add(segments.skip(index).join('/'));
-    }
-    return wildcard;
   }
 }

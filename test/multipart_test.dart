@@ -79,13 +79,16 @@ void main() {
   });
 
   test('maxFileSize 超限抛错', () {
-    expect(() => parse(multipartBody([filePart('f', 'big.txt', '12345')]), maxFileSize: 4), throwsA(isA<Exception>()));
+    expect(
+      () => parse(multipartBody([filePart('f', 'big.txt', '12345')]), maxFileSize: 4),
+      throwsA(isA<ElHttpException>().having((e) => e.statusCode, 'statusCode', 413)),
+    );
   });
 
   test('maxTotalSize 超限抛错', () {
     expect(
       () => parse(multipartBody([fieldPart('a', '12345'), filePart('f', 'b.txt', '12345')]), maxTotalSize: 6),
-      throwsA(isA<Exception>()),
+      throwsA(isA<ElHttpException>().having((e) => e.statusCode, 'statusCode', 413)),
     );
   });
 
@@ -96,7 +99,7 @@ void main() {
     );
     expect(
       () => parse(multipartBody([filePart('f', 'a.pdf', 'P', mime: 'application/pdf')]), allowedMimeTypes: ['image/*']),
-      throwsA(isA<Exception>()),
+      throwsA(isA<ElHttpException>().having((e) => e.statusCode, 'statusCode', 415)),
     );
   });
 
@@ -123,24 +126,24 @@ void main() {
     expect(form.file('f')!.asString(), 'DATA');
   });
 
-  test('content-type 错误抛 FormatException', () {
+  test('content-type 错误返回 415', () {
     final req = ElRequest(
       'POST',
       Uri.parse('http://localhost/u'),
       headers: {'content-type': 'text/plain'},
       bodyContent: 'a',
     );
-    expect(() => req.multipart(), throwsA(isA<FormatException>()));
+    expect(() => req.multipart(), throwsA(isA<ElHttpException>().having((e) => e.statusCode, 'statusCode', 415)));
   });
 
-  test('缺少 boundary 抛 FormatException', () {
+  test('缺少 boundary 返回 400', () {
     final req = ElRequest(
       'POST',
       Uri.parse('http://localhost/u'),
       headers: {'content-type': 'multipart/form-data'},
       bodyContent: 'a',
     );
-    expect(() => req.multipart(), throwsA(isA<FormatException>()));
+    expect(() => req.multipart(), throwsA(isA<ElHttpException>().having((e) => e.statusCode, 'statusCode', 400)));
   });
 
   test('saveTo 写入文件', () async {
