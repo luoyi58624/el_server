@@ -1,0 +1,16 @@
+name: el_server_example
+description: "el_server example."
+publish_to: none
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  el_server:
+    path: ..
+  el_storage: ^0.0.10
+  dio: ^5.9.0
+  encrypt: ^5.0.3
+
+dev_dependencies:
+  lints: ^6.0.0

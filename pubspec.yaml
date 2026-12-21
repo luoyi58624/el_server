@@ -1,0 +1,46 @@
+name: el_server
+description: "A Hono-style Dart HTTP framework with middleware, routing, multipart forms and in-process request testing."
+version: 0.0.2
+repository: https://github.com/luoyi58624/el_server
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  el_annotation: ^0.0.1
+  el_log: ^0.0.1
+  crypto: ^3.0.7
+  mime: ^2.0.0
+  path: ^1.9.1
+
+dev_dependencies:
+  lints: ^6.0.0
+  test: ^1.31.1
+  melos: ^8.10.2
+
+melos:
+  useRootAsPackage: true
+  ide:
+    intellij:
+      enabled: false
+  command:
+    analyze:
+      fatalInfos: true
+      noPub: true
+    test:
+      noPub: true
+    run:
+      noSelect: true
+    version:
+      fetchTags: false
+      message: |
+        chore(release): 发布版本
+
+        {new_package_versions}
+  scripts:
+    check:
+      description: 检查格式、静态分析和测试。
+      steps:
+        - dart run melos format --output=none --set-exit-if-changed
+        - dart run melos analyze
+        - dart run melos test
