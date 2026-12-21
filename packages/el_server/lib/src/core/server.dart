@@ -233,8 +233,8 @@ class ElServer extends ElRouter {
       } catch (failure, trace) {
         el.w(failure, title: 'ElServer onError', stackTrace: trace);
       }
-    } else if (error is ElHttpException) {
-      return context.text(error.message, statusCode: error.statusCode, headers: error.headers);
+    } else if (error is ElResponseException) {
+      return error.toResponse();
     }
     el.w(error, title: 'ElServer Error', stackTrace: stack);
     return context.text('Internal Server Error', statusCode: 500);

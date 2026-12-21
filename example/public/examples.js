@@ -126,7 +126,7 @@ const samples = [
   },
   {
     id: 'limit', title: '固定窗口限流', path: '/demo/limit',
-    intro: '10 秒内连续发送 4 次。第四次返回 429，在响应头查看 Retry-After，等待窗口过期后重试。',
+    intro: '10 秒内连续发送 4 次。第四次返回 429，在响应头查看 Retry-After。计数仅属于当前中间件实例，不跨 Isolate 或服务器共享。',
   },
   {
     id: 'timing', title: 'Server-Timing 耗时', path: '/demo/timing',
@@ -145,9 +145,27 @@ const samples = [
   },
   {
     id: 'cancellation', title: '超时与取消通知', path: '/demo/cancellation',
-    intro: '路由时限 200 毫秒。选择超时，服务端发送 503 并通知业务取消定时器，迟到的业务响应不会覆盖它。',
+    intro: '路由时限 200 毫秒。选择超时，服务端发送 503，业务收到通知后主动取消定时器。通知不会强制停止已运行的 Future。',
     fields: [['mode', '处理方式', '正常', ['正常', '超时']]],
     request: data => ['/demo/cancellation' + query(data)],
+  },
+  {
+    id: 'validateJson', title: '校验 JSON 与嵌套字段', path: '/demo/validate/member', method: 'POST',
+    intro: '使用 el_validator 校验用户资料。把年龄改成 17，再填错第二个邮箱，查看 422 中的多个错误和字段路径。年龄可省略，但不能填 null。',
+    fields: [['body', '用户资料 · application/json', JSON.stringify({name: '  小林  ', age: 20, emails: ['a@example.com', 'b@example.com']}, null, 2), 'textarea']],
+    request: ({body}) => ['/demo/validate/member', json(body)],
+  },
+  {
+    id: 'validateQuery', title: '路径与查询参数校验', path: '/demo/validate/users/:id',
+    intro: '将查询参数转换成 Dart Record，用 p.page 和 p.size 计算偏移量。把 ID 改成字母或将每页条数改为 51，比较错误来源。',
+    fields: [['id', '用户 ID', '42'], ['page', '页码', '2'], ['size', '每页条数', '10']],
+    request: ({id, page, size}) => ['/demo/validate/users/' + segment(id) + query({page, size})],
+  },
+  {
+    id: 'validateForm', title: '表单与请求头校验', path: '/demo/validate/preferences', method: 'POST',
+    intro: '先校验 X-Client 请求头，再校验表单。客户端只允许 web 或 app，通知开关会从文本转换为布尔值。试试把开关改成 yes。',
+    fields: [['client', 'X-Client', 'web'], ['nickname', '昵称', '小林'], ['notify', '通知开关', 'false']],
+    request: ({client, ...data}) => ['/demo/validate/preferences', {method: 'POST', headers: {'X-Client': client}, body: new URLSearchParams(data)}],
   },
 ];
 
@@ -374,6 +392,7 @@ function standalone(id, source) {
   if (id === 'jwt') lines.push("import 'package:el_server/auth.dart';");
   if (id === 'range') lines.push("import 'package:el_server/static.dart';");
   if (id === 'storage') lines.push("import 'package:el_storage/el_storage.dart';");
+  if (id.startsWith('validate')) lines.push("import 'package:el_validator/el_validator.dart';");
   lines.push('', 'Future<void> main() async {', '  final app = ElServer();');
   if (id === 'jwt') lines.push(
     "  // 仅用于本机演示。复制终端输出作为 Authorization 请求头。",

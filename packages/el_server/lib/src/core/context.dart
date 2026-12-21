@@ -53,6 +53,9 @@ class ElContext {
   /// 查询参数
   Map<String, String> get query => request.queryParameters;
 
+  /// 当前路由的全部路径参数，只读，适合批量校验。
+  Map<String, String> get pathParams => Map.unmodifiable(_pathParams);
+
   /// 请求处理过程中产生的错误（供 after 阶段中间件检查）
   Object? error;
 

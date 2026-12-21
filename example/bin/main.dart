@@ -5,6 +5,7 @@ import 'package:el_server/auth.dart';
 import 'package:el_server/el_server.dart';
 import 'package:el_server/static.dart';
 import 'package:el_storage/el_storage.dart';
+import 'package:el_validator/el_validator.dart';
 
 import 'demos.dart';
 
@@ -436,6 +437,7 @@ void main() async {
   app.notFound((c) => c.json({'error': 'Not Found'}, statusCode: 404));
 
   app.onError((error, c) {
+    if (error is ElValidationException) return error.toResponse();
     if (error is ElHttpException) {
       return c.json({'error': error.message}, statusCode: error.statusCode, headers: error.headers);
     }

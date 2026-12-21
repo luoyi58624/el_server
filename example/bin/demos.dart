@@ -5,6 +5,7 @@ import 'package:el_server/auth.dart';
 import 'package:el_server/el_server.dart';
 import 'package:el_server/static.dart';
 import 'package:el_storage/el_storage.dart';
+import 'package:el_validator/el_validator.dart';
 
 import 'hello.dart' show hello;
 
@@ -274,6 +275,39 @@ abstract final class Demos {
       work.cancel();
       return c.text(ok ? '处理完成' : '任务已取消');
     }, options: const ElRouteOptions(requestTimeout: Duration(milliseconds: 200)));
+
+    // demo: validateJson
+    final member = v.object({
+      'name': v.string().trim().min(2).max(20),
+      'age': v.int().min(18).optional(),
+      'emails': v.list(v.string().email()).min(1).max(3),
+    }, strict: true);
+    app.post('/demo/validate/member', (c) async {
+      final data = await c.validateJson(member);
+      return c.json(data);
+    });
+
+    // demo: validateQuery
+    final profile = v.object({'id': v.int().min(1)}).map((data) => data['id'] as int);
+    final paging = v
+        .object({'page': v.int().min(1), 'size': v.int().min(1).max(50)})
+        .map((data) => (page: data['page'] as int, size: data['size'] as int));
+    app.get('/demo/validate/users/:id', (c) {
+      final id = c.validateParams(profile);
+      final p = c.validateQuery(paging);
+      return c.json({'id': id, 'offset': (p.page - 1) * p.size, 'limit': p.size});
+    });
+
+    // demo: validateForm
+    final client = v.object({
+      'x-client': v.string().oneOf(['web', 'app']),
+    });
+    final preferences = v.object({'nickname': v.string().trim().min(2), 'notify': v.bool()});
+    app.post('/demo/validate/preferences', (c) async {
+      final meta = c.validateHeaders(client);
+      final data = await c.validateForm(preferences);
+      return c.json({...meta, ...data});
+    });
 
     // demo: end
     // 只读取指定文件中的示例片段，不对外开放源码目录或任意文件路径。

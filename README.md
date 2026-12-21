@@ -84,7 +84,7 @@ dart pub get
 dart run bin/main.dart
 ```
 
-- 打开 [交互示例](http://127.0.0.1:8080/)：右侧目录可定位 27 个示例，修改参数后发送真实请求，查看状态码、耗时、响应头和响应体。手机端从顶部打开目录。
+- 打开 [交互示例](http://127.0.0.1:8080/)：右侧目录可定位 30 个示例，修改参数后发送真实请求，查看状态码、耗时、响应头和响应体。手机端从顶部打开目录。
 - 每节可切换「Dart」与「Fetch」。Fetch 代码随输入更新，可直接复制到示例页控制台运行。上传示例需先选文件，JWT 示例会在运行时登录，不复制实际令牌。
 - 入门示例默认展示完整代码，其余示例展示 [demos.dart](example/bin/demos.dart) 中的实际路由。点击「完整示例」再复制，可在 example 下另存为 `bin/sample.dart`，运行 `dart run bin/sample.dart`，独立监听 8081。修改路由后重启示例服务以刷新代码。
 - [调试台](http://127.0.0.1:8080/dashboard.html) 保留请求测试器、用户分页和文件上传。演示账号为 `admin` / `123456`，仅供本机开发；示例默认使用回环地址，端口可通过 `PORT` 指定。
@@ -100,7 +100,7 @@ dart run bin/main.dart
 | --- | --- |
 | [el_server](packages/el_server) | HTTP 框架，原有导入路径保持不变 |
 | [el_openapi](packages/el_openapi) | OpenAPI 接口文档生成（预留） |
-| [el_validator](packages/el_validator) | 请求参数校验（预留） |
+| [el_validator](packages/el_validator) | 请求参数校验、类型映射、结构化错误与 JSON Schema |
 | [el_session](packages/el_session) | 会话管理（预留） |
 
 在仓库根目录执行以下命令。插件暂不发布，`example` 与各包共享工作区依赖。
@@ -280,6 +280,25 @@ app.post('/users/:id', (c) async {
 数组和标量可用 `jsonOf<List<Object?>>()`、`jsonOf<int>()` 等读取，不隐式转换类型。
 使用 `jsonOf<T>(serialize: ...)` 时，转换器返回 null 且 T 不可空则返回 400。
 请求体只能读取一次，`json()` 和 `jsonOf<T>()` 二选一。
+
+### 使用 el_validator 校验请求
+
+需要一次报告多个字段错误时，可选装 [el_validator](packages/el_validator/README.md)。
+在上面的 `hello_server` 工程执行 `dart pub add "el_validator@{path: ../el_server/packages/el_validator}"`，
+再导入 `package:el_validator/el_validator.dart`。不要在 `validateJson` 之前另读请求体。
+
+```dart
+final member = v.object({
+  'name': v.string().trim().min(2).max(20),
+  'age': v.int().min(18).optional(),
+  'email': v.string().email(),
+});
+app.post('/members', (c) async => c.json(await c.validateJson(member)));
+```
+
+校验失败默认返回 422 JSON。自定义 `onError` 时，请在兜底分支前处理
+`if (error is ElValidationException) return error.toResponse();`。
+可在[交互示例](http://127.0.0.1:8080/#validateJson)试用 JSON、路径、查询、表单、请求头五种来源。
 
 ### 请求体限制
 

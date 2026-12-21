@@ -1,5 +1,7 @@
 ## Unreleased
 
+- 通过 `c.pathParams` 只读访问路径参数，支持插件使用 `ElResponseException` 定义默认错误响应。
+
 - 新增 CSRF、签名 Cookie、动态 ETag、IP/CIDR 限制、内存限流与 Server-Timing。
 - 支持路由级请求体和超时配置、取消通知及流式 multipart 上传。每个 multipart 部分的头部限制为 16 KiB。
 
