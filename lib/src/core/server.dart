@@ -23,13 +23,37 @@ part 'matcher.dart';
 /// await app.serve(port: 8080);
 /// ```
 class ElServer extends ElRouter {
-  /// 请求体上限（字节），multipart/form-data 单独配置，包含边界和各部分的头。
-  ElServer({this.maxBodySize = 1 << 20, this.maxMultipartSize = 10 << 20}) {
+  /// 创建服务。默认不信任转发头；请求处理和空闲连接的时限可以分别关闭。
+  ElServer({
+    this.trustProxy,
+    this.requestTimeout = const Duration(seconds: 30),
+    this.idleTimeout = const Duration(seconds: 15),
+    this.maxBodySize = 1 << 20,
+    this.maxMultipartSize = 10 << 20,
+  }) {
+    if (requestTimeout != null && requestTimeout! <= Duration.zero) {
+      throw ArgumentError.value(requestTimeout, 'requestTimeout', '必须为正数或 null');
+    }
+    if (idleTimeout != null && idleTimeout! <= Duration.zero) {
+      throw ArgumentError.value(idleTimeout, 'idleTimeout', '必须为正数或 null');
+    }
     RangeError.checkNotNegative(maxBodySize, 'maxBodySize');
     RangeError.checkNotNegative(maxMultipartSize, 'maxMultipartSize');
   }
 
+  /// 为 null 时忽略全部 X-Forwarded-* 头。
+  final ElTrustProxy? trustProxy;
+
+  /// 生成响应的时限，不包含向客户端传输响应体的时间。null 关闭。
+  final Duration? requestTimeout;
+
+  /// 两次请求之间的空闲连接超时，由 dart:io 管理。null 关闭。
+  final Duration? idleTimeout;
+
+  /// 普通请求体上限（字节）。
   final int maxBodySize;
+
+  /// multipart/form-data 总上限（字节），包含边界和各部分的头。
   final int maxMultipartSize;
 
   /// 处理请求（无 HTTP 层，测试入口）
@@ -43,7 +67,10 @@ class ElServer extends ElRouter {
     final context = ElContext(request, pathParams: params);
 
     try {
-      return await _compose(match?.entries ?? const [], context);
+      request.resolveProxy(trustProxy);
+      final pending = _compose(match?.entries ?? const [], context);
+      final limit = requestTimeout;
+      return await (limit == null ? pending : pending.timeout(limit, onTimeout: context.expire));
     } catch (error, stack) {
       el.w(error, title: 'ElServer Error', stackTrace: stack);
       return context.text('Internal Server Error', statusCode: 500);
@@ -63,9 +90,15 @@ class ElServer extends ElRouter {
   /// final res = await app.request('/users/1');
   /// final res2 = await app.request('/users', method: 'POST', body: '{"name":"a"}');
   /// ```
-  Future<ElResponse> request(String url, {String method = 'GET', Map<String, String>? headers, Object? body}) {
+  Future<ElResponse> request(
+    String url, {
+    String method = 'GET',
+    Map<String, String>? headers,
+    Object? body,
+    InternetAddress? remoteAddress,
+  }) {
     final uri = url.startsWith('http') ? Uri.parse(url) : Uri.parse('http://localhost$url');
-    return handle(ElRequest(method, uri, bodyContent: body, headers: headers));
+    return handle(ElRequest(method, uri, bodyContent: body, headers: headers, remoteAddress: remoteAddress));
   }
 
   /// 启动 HTTP 服务，返回可关闭的 [ElHttpServer]
@@ -80,8 +113,8 @@ class ElServer extends ElRouter {
     final server = await (securityContext == null
         ? HttpServer.bind(bindHost, port, backlog: backlog ?? 0, shared: shared)
         : HttpServer.bindSecure(bindHost, port, securityContext, backlog: backlog ?? 0, shared: shared));
-    server.listen(_onRequest);
-    return ElHttpServer._(server);
+    server.idleTimeout = idleTimeout;
+    return ElHttpServer._(server, (request) => _onRequest(request, securityContext != null));
   }
 
   /// 直接执行匹配结果，不再为每次请求构造一组 handler 包装函数。
@@ -89,6 +122,7 @@ class ElServer extends ElRouter {
     var index = -1;
 
     Future<ElResponse> dispatch(int i) async {
+      if (context.timedOut) return context.response!;
       if (i <= index) throw StateError('ElServer Error: next() 被多次调用');
       index = i;
 
@@ -121,6 +155,7 @@ class ElServer extends ElRouter {
           }
         }
       } catch (error, stack) {
+        if (context.timedOut) return context.response!;
         response = await _handleError(error, stack, context, owners);
       }
       return context.recordResponse(response);
@@ -150,10 +185,10 @@ class ElServer extends ElRouter {
     return context.text('Internal Server Error', statusCode: 500);
   }
 
-  Future<void> _onRequest(HttpRequest httpRequest) async {
+  Future<void> _onRequest(HttpRequest httpRequest, bool secure) async {
     final httpResponse = httpRequest.response;
     try {
-      final response = await handle(ElRequest.fromHttp(httpRequest));
+      final response = await handle(ElRequest.fromHttp(httpRequest, secure: secure));
       httpResponse.statusCode = response.statusCode;
       for (final key in response.headers.keys) {
         httpResponse.headers.set(key, response.headers.getAll(key));
@@ -162,8 +197,13 @@ class ElServer extends ElRouter {
       if ((response.headers['content-type'] ?? '').contains('text/event-stream')) {
         httpResponse.bufferOutput = false;
       }
-      // 让 HttpResponse 管理流的暂停与恢复，避免手动逐块写入。
-      if (httpRequest.method != 'HEAD') await httpResponse.addStream(response.read());
+      // 不向无正文响应写入空流，否则 chunked 结束符会残留在复用的连接上。
+      final noBody = response.statusCode == 204 || response.statusCode == 304;
+      if (noBody) {
+        httpResponse.headers.chunkedTransferEncoding = false;
+      } else if (httpRequest.method != 'HEAD') {
+        await httpResponse.addStream(response.read());
+      }
       await httpResponse.close();
     } catch (error, stack) {
       el.w(error, title: 'ElServer 请求处理失败', stackTrace: stack);
@@ -181,7 +221,33 @@ class ElServer extends ElRouter {
 
 /// 运行中的 HTTP 服务，由 [ElServer.serve] 返回
 class ElHttpServer {
-  ElHttpServer._(this._server);
+  ElHttpServer._(this._server, Future<void> Function(HttpRequest) handle) {
+    _server.listen(
+      (request) async {
+        _active++;
+        try {
+          await handle(request);
+        } finally {
+          _active--;
+          if (_active == 0) _finishDrain();
+        }
+      },
+      onError: (Object error, StackTrace stack) {
+        el.w(error, title: 'ElServer 连接错误', stackTrace: stack);
+      },
+    );
+  }
+
+  int _active = 0;
+  Completer<void>? _drain;
+
+  /// 包含尚未写完的流式响应。
+  int get activeRequests => _active;
+
+  void _finishDrain() {
+    final drain = _drain;
+    if (drain != null && !drain.isCompleted) drain.complete();
+  }
 
   final HttpServer _server;
 
@@ -191,8 +257,10 @@ class ElHttpServer {
   /// 监听端口
   int get port => _server.port;
 
-  /// 关闭服务，[force] 为 true 时立即断开活动连接
+  /// 先停止接收请求，再等待在途响应写完。长连接可使用 force 立即断开。
   Future<void> close({bool force = false}) async {
     await _server.close(force: force);
+    if (force) _finishDrain();
+    if (!force && _active > 0) await (_drain ??= Completer<void>()).future;
   }
 }

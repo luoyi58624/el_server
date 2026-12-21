@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'headers.dart';
+import 'http_exception.dart';
 import 'request.dart';
 import 'response.dart';
 
@@ -36,6 +37,10 @@ class ElContext {
 
   /// 最近一次请求处理异常的原始堆栈，可在 onError 中读取。
   StackTrace? stackTrace;
+
+  /// 已返回超时响应。异步任务可在副作用之前检查此标记，主动停止后续工作。
+  bool get timedOut => _timedOut;
+  bool _timedOut = false;
 
   /// 最近一层返回的响应，供 await next() 之后的日志等逻辑读取。
   ElResponse? get response => _response;
@@ -82,6 +87,7 @@ class ElContext {
 
   /// 为本次请求添加响应头，即使中间件替换响应也会保留。
   void header(String key, String value) {
+    if (_timedOut) return;
     final pending = _responseHeaders ??= ElHeaders();
     if (key.toLowerCase() == 'set-cookie') {
       pending.add(key, value);
@@ -136,7 +142,16 @@ class ElContext {
 
 /// 分发器维护只读响应视图，响应本身始终由返回值决定。
 extension ElContextDispatch on ElContext {
+  /// 超时后不再接受迟到的业务响应或响应头。
+  ElResponse expire() {
+    error = ElHttpException(503, 'Request processing timed out');
+    final response = recordResponse(ElResponse.text('Service Unavailable', statusCode: 503));
+    _timedOut = true;
+    return response;
+  }
+
   ElResponse recordResponse(ElResponse response) {
+    if (_timedOut) return _response!;
     if (!identical(_response, response)) {
       final headers = _responseHeaders;
       headers?.forEach((key, value) {

@@ -8,15 +8,24 @@ import 'body.dart';
 import 'headers.dart';
 import 'http_exception.dart';
 
+part 'proxy.dart';
+
 /// HTTP 请求对象。
 ///
 /// 可以手动构造（配合 [ElServer.handle] 直接走完整请求处理链路，用于测试），
 /// 也可以由 [ElServer.serve] 从 dart:io 的 [HttpRequest] 转换而来。
 class ElRequest {
   /// 创建请求对象，[bodyContent] 可以是 [String]、`List<int>`、`Stream<List<int>>` 或 null
-  ElRequest(this.method, this.uri, {Object? bodyContent, Map<String, String>? headers, this.raw})
-    : body = ElBody(bodyContent),
-      headers = ElHeaders(headers) {
+  ElRequest(
+    this.method,
+    this.uri, {
+    Object? bodyContent,
+    Map<String, String>? headers,
+    this.raw,
+    InternetAddress? remoteAddress,
+  }) : remoteAddress = raw?.connectionInfo?.remoteAddress ?? remoteAddress,
+       body = ElBody(bodyContent),
+       headers = ElHeaders(headers) {
     if (method.isEmpty) {
       throw ArgumentError.value(method, 'method', 'ElServer Error: 请求方法不能为空');
     }
@@ -25,8 +34,27 @@ class ElRequest {
   /// 请求方法（GET / POST 等）
   final String method;
 
-  /// 请求的完整 URI
+  /// 直连请求的 URI，不受转发头影响。
   final Uri uri;
+
+  /// TCP 对端地址。手工构建的请求未指定地址时为 null。
+  final InternetAddress? remoteAddress;
+
+  InternetAddress? _client;
+  String? _protocol;
+  String? _hostname;
+
+  /// 仅跳过可信代理，返回最近的不可信地址。
+  String? get ip => (_client ?? remoteAddress)?.address;
+
+  /// 外部请求协议；直连时由监听器的 TLS 配置决定。
+  String get protocol => _protocol ?? uri.scheme;
+
+  /// 外部请求主机名，不含端口。
+  String get hostname => _hostname ?? uri.host;
+
+  /// 外部请求是否使用 HTTPS。
+  bool get secure => protocol == 'https';
 
   /// 请求头，支持大小写不敏感的查找与多值读取。
   final ElHeaders headers;
@@ -131,9 +159,9 @@ class ElRequest {
     return data;
   }
 
-  /// 从 dart:io 的 [HttpRequest] 转换
-  factory ElRequest.fromHttp(HttpRequest httpRequest) {
-    final scheme = httpRequest.connectionInfo?.localPort == 443 ? 'https' : 'http';
+  /// 从 dart:io 的 [HttpRequest] 转换。由监听器明确告知是否启用 TLS，不根据端口推断。
+  factory ElRequest.fromHttp(HttpRequest httpRequest, {bool secure = false}) {
+    final scheme = secure ? 'https' : 'http';
     final host = httpRequest.headers.value('host') ?? 'localhost';
     final headers = ElHeaders();
     httpRequest.headers.forEach((key, values) {
@@ -143,7 +171,8 @@ class ElRequest {
     });
     return ElRequest(
       httpRequest.method,
-      Uri.parse('$scheme://$host${httpRequest.uri}'),
+      Uri.parse('$scheme://$host')
+          .replace(path: httpRequest.uri.path, query: httpRequest.uri.hasQuery ? httpRequest.uri.query : null),
       bodyContent: httpRequest,
       headers: headers,
       raw: httpRequest,

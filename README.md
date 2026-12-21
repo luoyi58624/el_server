@@ -42,6 +42,34 @@ void main() async {
 }
 ```
 
+## 可信代理与连接管理
+
+```dart
+final app = ElServer(
+  // 示例：仅当本机回环地址上运行的是你管理的反向代理时使用。
+  trustProxy: (address) => address.isLoopback,
+  requestTimeout: const Duration(seconds: 30),
+  idleTimeout: const Duration(seconds: 15),
+);
+```
+
+- 默认忽略转发头。启用后，先验证 TCP 对端，再从右到左检查 X-Forwarded-For，遇到不可信地址或格式错误时停止。代理需覆盖外部传入的转发信息，或按相同顺序逐跳追加。
+- `c.req.ip` 是解析后的客户端 IP；`protocol`、`hostname`、`secure` 表示外部请求，支持可信的 X-Forwarded-Proto 和 X-Forwarded-Host。`remoteAddress` 与 `uri` 保留直连信息。模拟请求可以向 `app.request()` 传入 `remoteAddress`。
+- `requestTimeout` 默认 30 秒，设为 null 关闭。时限覆盖中间件、处理器及其等待的请求体读取，不覆盖响应体传输。超时直接返回 503，不再等待 onError；不会强制取消已经开始的 Future，也不能抢占同步代码。可用 `c.timedOut` 判断是否停止后续工作。
+- `idleTimeout` 默认 15 秒，只作用于两次请求间的空闲 Keep-Alive 连接，设为 null 关闭。
+- `await server.close()` 停止监听并等待在途响应发送完毕，`server.activeRequests` 显示当前请求数。长期 SSE 等连接需要由业务结束，或调用 `close(force: true)` 强制断开。
+
+## 静态资源
+
+```dart
+app.use(serveStatic('public', path: '/assets', cacheControl: 'public, max-age=3600'));
+```
+
+只处理 GET、HEAD。默认 Cache-Control 为 no-cache，允许保存但要求重新验证。
+支持弱 ETag、Last-Modified 和 304；If-None-Match 优先于 If-Modified-Since。
+GET 支持单段字节范围（如 `bytes=100-199`、`bytes=100-`、`bytes=-100`），命中返回 206，越界返回 416。
+多段、格式不正确或 If-Range 校验失败时发送完整文件。If-Range 可使用精确匹配的 Last-Modified 日期，弱 ETag 不能用于强比较。
+
 ## 路由
 
 支持参数、通配与静态优先匹配：
