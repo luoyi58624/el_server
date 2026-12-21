@@ -18,7 +18,7 @@ button,input,textarea,select { font:inherit; color:inherit }
 button { background:none; border:0; cursor:pointer; padding:5px 0; gap:6px; white-space:nowrap }
 button:disabled { opacity:.62; cursor:wait }
 button:focus-visible,a:focus-visible,pre:focus-visible { outline:2px solid var(--accent); outline-offset:3px }
-button, .brand, .bar, .bar a, .index-title, .heading, .toolbar, .toolbar strong, .file, .tabs, .endpoint, .intro {
+button, .brand, .bar, .bar a, .index-title, .heading, .toolbar, .toolbar strong, .languages, .tabs, .endpoint, .intro {
   display:flex; align-items:center;
 }
 svg:not(.illustration) { width:16px; height:16px; stroke:currentColor; stroke-width:1.8; fill:none; stroke-linecap:round; stroke-linejoin:round }
@@ -78,10 +78,15 @@ h2 { font-size:23px; line-height:1.4; letter-spacing:-.4px }
 .toolbar button { font-size:12px; color:var(--muted) }
 .toolbar button:hover { color:var(--accent) }
 .toolbar svg { width:14px; height:14px }
-.toolbar strong,.file { gap:8px; font-weight:600 }
+.toolbar strong { gap:8px; font-weight:600 }
 .toolbar strong svg { color:var(--accent); width:19px; height:19px }
 .editor .toolbar { border-color:#2a354a; background:#1b263b }
-.file svg { width:16px; height:16px; stroke:none }
+.languages { height:100%; gap:19px; margin-right:auto }
+.editor .languages button { height:100%; padding:7px 0 5px; border-bottom:2px solid transparent; font-size:14px; font-weight:600 }
+.editor .languages button[aria-pressed=true] { border-color:#73b0ff }
+.languages svg { width:16px; height:16px; stroke:none }
+.fetch span { background:#f6d658; color:#1b263b; font:700 11px/16px var(--mono); width:16px; border-radius:3px }
+.fetch-hint { margin:0 19px; padding:12px 0; border-top:1px solid #2a354a; font-size:12px; color:#acbbd3 }
 .editor .toolbar button { color:#b9c8de }
 .editor .toolbar button:hover, .editor .toolbar [aria-pressed=true] { color:white }
 .full { margin-left:auto; margin-right:16px; padding-right:16px; border-right:1px solid #3c475d; line-height:1 }
@@ -170,7 +175,13 @@ nav [aria-current] small { color:inherit }
   .fields:has(label+label) { flex-basis:100% }
   .tabs { gap:9px }
   .toolbar { padding:0 12px }
+  .languages { gap:12px }
+  .editor .languages button { font-size:13px }
   .full { margin-right:10px; padding-right:10px }
   .duration,.status { flex-shrink:0 }
   .status { max-width:68px }
+}
+
+@media (max-width:380px) {
+  .editor .toolbar svg,.fetch span { display:none }
 }

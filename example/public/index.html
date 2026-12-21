@@ -92,7 +92,7 @@ dart pub get</code></pre>
         <code>dart run bin/hello.dart</code>
         <button type="button" class="copy"><svg><use href="#copy"/></svg><span>复制命令</span></button>
       </div>
-      <p>启动后打开 <a href="http://127.0.0.1:8081/hello" target="_blank" rel="noopener">http://127.0.0.1:8081/hello</a>，对照上面的 JSON。按 <code>Ctrl + C</code> 停止服务。在线演示使用当前页面的服务，不依赖 8081。</p>
+      <p>启动后打开 <a href="http://127.0.0.1:8081/hello" target="_blank" rel="noopener">http://127.0.0.1:8081/hello</a>，对照上面的 JSON。按 <code>Ctrl + C</code> 停止服务。切到「Fetch」可查看浏览器请求代码。在线演示请求当前页面的服务，不依赖 8081。</p>
     </div>
   </template>
   <template id="sample">
@@ -101,11 +101,16 @@ dart pub get</code></pre>
       <p class="description"></p>
       <div class="panels">
         <div class="editor">
-          <div class="toolbar"><span class="file"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#80dcff" d="m1 10 9-9h5l8 8v13H10Z"/><path fill="#208de1" d="M1 10h13l9 12H10Z"/><path fill="#1460bc" d="M10 1v9L1 10Z"/></svg>Dart</span>
+          <div class="toolbar">
+            <div class="languages" role="group" aria-label="代码语言">
+              <button type="button" class="dart" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#80dcff" d="m1 10 9-9h5l8 8v13H10Z"/><path fill="#208de1" d="M1 10h13l9 12H10Z"/><path fill="#1460bc" d="M10 1v9L1 10Z"/></svg>Dart</button>
+              <button type="button" class="fetch" aria-pressed="false"><span aria-hidden="true">JS</span>Fetch</button>
+            </div>
             <button class="full" type="button" aria-pressed="false">完整示例</button>
             <button class="copy" type="button"><svg><use href="#copy"/></svg><span>复制代码</span></button>
           </div>
           <pre tabindex="0"><code></code></pre>
+          <p class="fetch-hint" hidden>代码随表单更新，可在本页的浏览器控制台运行。</p>
         </div>
         <form class="demo">
           <div class="toolbar"><strong><svg><use href="#terminal"/></svg>在线演示</strong>

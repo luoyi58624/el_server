@@ -54,6 +54,15 @@ dart run bin/hello.dart
 
 访问 [http://127.0.0.1:8081/hello](http://127.0.0.1:8081/hello)，应收到 HTTP 200 和 `{"message":"Hello, el_server!"}`。按 `Ctrl + C` 停止服务。
 
+在上述页面打开浏览器控制台，即可用原生 Fetch 调用同一接口，不需要安装前端依赖：
+
+```js
+const response = await fetch('/hello');
+if (!response.ok) throw new Error('HTTP ' + response.status);
+const data = await response.json();
+console.log(data.message);
+```
+
 也可以从仓库根目录进入 `example`，运行 `dart pub get` 后直接启动 [bin/hello.dart](example/bin/hello.dart)，无需另建项目。
 
 ## 交互示例
@@ -65,6 +74,7 @@ dart run bin/main.dart
 ```
 
 - 打开 [交互示例](http://127.0.0.1:8080/)：右侧目录可定位 15 个示例，修改参数后发送真实请求，查看状态码、耗时、响应头和响应体。手机端从顶部打开目录。
+- 每节可切换「Dart」与「Fetch」。Fetch 代码随输入更新，可直接复制到示例页控制台运行。上传示例需先选文件，JWT 示例会在运行时登录，不复制实际令牌。
 - 入门示例默认展示完整代码，其余示例展示 [demos.dart](example/bin/demos.dart) 中的实际路由。点击「完整示例」再复制，可在 example 下另存为 `bin/sample.dart`，运行 `dart run bin/sample.dart`，独立监听 8081。修改路由后重启示例服务以刷新代码。
 - [调试台](http://127.0.0.1:8080/dashboard.html) 保留请求测试器、用户分页和文件上传。演示账号为 `admin` / `123456`，仅供本机开发；示例默认使用回环地址，端口可通过 `PORT` 指定。
 - `el_storage 1.0.0` 使用新的明文 JSON 目录 `example/el_server_example_v1/`，不会读写旧的 `el_server_example/`。可用 `EL_EXAMPLE_DATA` 指定新目录的父路径。交互示例中的上传只读元数据，调试台上传会保存到 `example/uploads/`。

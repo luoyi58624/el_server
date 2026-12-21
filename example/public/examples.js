@@ -3,6 +3,7 @@
 const $ = (selector, root = document) => root.querySelector(selector);
 const number = i => String(i + 2).padStart(2, '0');
 const json = body => ({method: 'POST', headers: {'Content-Type': 'application/json'}, body});
+const loginOptions = json(JSON.stringify({username: 'admin', password: '123456'}));
 const query = data => '?' + new URLSearchParams(data);
 const segment = value => encodeURIComponent(value).replace(/^\.+$/, '');
 const samples = [
@@ -44,13 +45,6 @@ const samples = [
     id: 'upload', title: '文件上传', path: '/demo/upload', method: 'POST',
     intro: '通过 multipart 读取文件名、字节数和类型。单个文件限制 1 MiB，仅在内存中解析，不写入磁盘。',
     fields: [['file', '选择文件', '', 'file']],
-    request: ({file}) => {
-      if (!file.name) throw Error('请先选择一个文件');
-      if (file.size > 2 ** 20) throw Error('文件超过 1 MiB，请选择更小的文件');
-      const body = new FormData();
-      body.set('file', file);
-      return ['/demo/upload', {method: 'POST', body}];
-    },
   },
   {
     id: 'middleware', title: '洋葱中间件', path: '/demo/greet',
@@ -72,13 +66,6 @@ const samples = [
     id: 'jwt', title: 'JWT 鉴权', path: '/demo/me',
     intro: '带令牌时先用演示账号请求 /api/login，再以 Bearer 访问受保护的路由。不带令牌时会收到 401。',
     fields: [['mode', 'Authorization', '携带令牌', ['携带令牌', '不带令牌']]],
-    request: async ({mode}, signal) => {
-      if (mode === '不带令牌') return ['/demo/me'];
-      const login = await fetch('/api/login', {...json(JSON.stringify({username: 'admin', password: '123456'})), signal});
-      if (!login.ok) throw Error('演示账号登录失败：' + login.status);
-      const {token} = await login.json();
-      return ['/demo/me', {headers: {Authorization: 'Bearer ' + token}}];
-    },
   },
   {
     id: 'errors', title: '异常处理', path: '/demo/check',
@@ -106,7 +93,7 @@ const samples = [
 
 // 仅给匹配的词元上色，源码和服务端响应始终以纯文本插入。
 function highlight(node, text, jsonMode = false) {
-  const tokens = /'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|\b(?:final|const|if|return|async|await|throw|null|true|false)\b|\b\d+\b|\b[a-zA-Z]\w*(?=\()/g;
+  const tokens = /'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|\b(?:final|const|if|return|async|await|throw|null|true|false|new|for|of)\b|\b\d+\b|\b[a-zA-Z]\w*(?=\()/g;
   let start = 0;
   for (const match of text.matchAll(tokens)) {
     node.append(text.slice(start, match.index));
@@ -136,6 +123,98 @@ function addField(parent, [name, label, value, type]) {
   }
   field.append(input);
   parent.append(field);
+}
+
+// 代码预览和请求共用参数。这里不访问网络，不读取文件内容，也不申请令牌。
+function requestFor(example, form) {
+  const fields = new FormData(form);
+  const data = Object.fromEntries(fields);
+  const [url, options = {}] = example.request ? example.request(data) : [example.path];
+  if (example.id === 'upload') {
+    options.method = 'POST';
+    options.body = fields;
+  }
+  return {url, options, login: example.id === 'jwt' && data.mode === '携带令牌'};
+}
+
+// 字段只编码为 JS 字面量，不执行生成的代码。保留无效 JSON 以复现 400。
+function literal(value) {
+  return JSON.stringify(value).replaceAll('<', '\\u003c');
+}
+
+function bodySource(body) {
+  if (body instanceof URLSearchParams) {
+    return 'new URLSearchParams(' + literal(Object.fromEntries(body)) + ')';
+  }
+  if (body instanceof FormData) return 'form';
+  try {
+    const value = JSON.parse(body);
+    // 数字精度、重复键等可能导致重新编码改变请求，遇到这类输入直接展示原文。
+    if ((JSON.stringify(value) === body || JSON.stringify(value, null, 2) === body)
+        && !body.includes('"__proto__"')) {
+      return 'JSON.stringify(' + literal(value) + ')';
+    }
+  } catch {
+    // 无效 JSON 也可以作为原始请求体发送。
+  }
+  return literal(body);
+}
+
+function fetchCall(url, options, login = false) {
+  const args = [];
+  if (options.method) args.push('method: ' + literal(options.method));
+  if (login) args.push("headers: {Authorization: 'Bearer ' + token}");
+  else if (options.headers && Object.keys(options.headers).length) {
+    args.push('headers: ' + literal(options.headers));
+  }
+  if (options.body !== undefined) args.push('body: ' + bodySource(options.body));
+  const config = args.length ? ', {\n  ' + args.join(',\n  ') + '\n}' : '';
+  return 'await fetch(' + literal(url) + config + ')';
+}
+
+function fetchSource(example, form) {
+  const {url, options, login} = requestFor(example, form);
+  const lines = [];
+  if (login) lines.push(
+    'const login = ' + fetchCall('/api/login', loginOptions) + ';',
+    "if (!login.ok) throw new Error('登录失败：' + login.status);",
+    'const {token} = await login.json();', ''
+  );
+  if (options.body instanceof FormData) lines.push(
+    "const input = document.querySelector('#upload input[type=file]');",
+    "if (!input.files.length) throw new Error('请先选择文件');",
+    "if (input.files[0].size > 2 ** 20) throw new Error('文件超过 1 MiB');",
+    'const form = new FormData();',
+    "form.set('file', input.files[0]);", ''
+  );
+  lines.push('const response = ' + fetchCall(url, options, login) + ';');
+  if (example.id === 'hello') {
+    lines.push(
+      "if (!response.ok) throw new Error('HTTP ' + response.status);",
+      'const data = await response.json();',
+      'console.log(data.message);'
+    );
+  } else if (example.id === 'stream') {
+    lines.push(
+      'if (!response.ok) throw new Error(await response.text());',
+      'const stream = response.body.pipeThrough(new TextDecoderStream());',
+      'for await (const chunk of stream) {',
+      '  console.log(chunk);',
+      '}'
+    );
+  } else {
+    if (example.id === 'headers' || example.id === 'middleware' || example.id === 'range') {
+      lines.push('console.log(Object.fromEntries(response.headers));');
+    }
+    lines.push(
+      "const type = response.headers.get('content-type') || '';",
+      "const data = type.includes('application/json')",
+      '  ? await response.json()',
+      '  : await response.text();',
+      'console.log(response.status, data);'
+    );
+  }
+  return lines.join('\n');
 }
 
 function setupDemo(form, example) {
@@ -180,8 +259,18 @@ function setupDemo(form, example) {
     send.disabled = true;
     status.textContent = '请求中';
     try {
-      const data = Object.fromEntries(new FormData(form));
-      const [url, options] = example.request ? await example.request(data, signal) : [example.path];
+      const {url, options, login} = requestFor(example, form);
+      if (login) {
+        const auth = await fetch('/api/login', {...loginOptions, signal});
+        if (!auth.ok) throw Error('演示账号登录失败：' + auth.status);
+        const {token} = await auth.json();
+        options.headers = {Authorization: 'Bearer ' + token};
+      }
+      if (options.body instanceof FormData) {
+        const file = options.body.get('file');
+        if (!file.name) throw Error('请先选择一个文件');
+        if (file.size > 2 ** 20) throw Error('文件超过 1 MiB，请选择更小的文件');
+      }
       if (signal.aborted) throw Error('请求已取消');
       const start = performance.now();
       const response = await fetch(url, {...options, signal, cache:'no-store'});
@@ -281,12 +370,19 @@ function addExample(example, i, source) {
   method.classList.toggle('post', example.method === 'POST');
   $('.endpoint span', section).textContent = example.path;
   const code = $('code', $('.editor', section));
+  const form = $('.demo', section);
+  setupDemo(form, example);
   const full = $('.full', section);
-  let shown = source;
-  function showSource(complete) {
+  const dartTab = $('.dart', section), fetchTab = $('.fetch', section);
+  let shown, frontend = false, complete = false;
+  function showSource() {
+    dartTab.setAttribute('aria-pressed', !frontend);
+    fetchTab.setAttribute('aria-pressed', frontend);
+    $('.fetch-hint', section).hidden = !frontend;
+    full.hidden = frontend || example.id === 'hello';
     full.setAttribute('aria-pressed', complete);
     full.textContent = complete ? '仅看片段' : '完整示例';
-    shown = complete ? standalone(example.id, source) : source;
+    shown = frontend ? fetchSource(example, form) : complete ? standalone(example.id, source) : source;
     code.replaceChildren();
     for (const line of shown.split('\n')) {
       const row = document.createElement('span');
@@ -295,17 +391,18 @@ function addExample(example, i, source) {
       code.append(row);
     }
   }
-  showSource(false);
   if (example.id === 'hello') {
-    full.remove();
-    $('.file', section).lastChild.textContent = 'bin/hello.dart';
     section.append($('#run-hello').content.cloneNode(true));
     bindCopy($('.command .copy', section), () => $('.command code', section));
-  } else {
-    full.onclick = () => showSource(full.getAttribute('aria-pressed') !== 'true');
   }
+  dartTab.onclick = () => { frontend = false; showSource(); };
+  fetchTab.onclick = () => { frontend = true; showSource(); };
+  full.onclick = () => { complete = !complete; showSource(); };
+  form.addEventListener('input', () => { if (frontend) showSource(); });
+  // reset 事件先于控件恢复默认值，下一轮再读取表单。
+  form.addEventListener('reset', () => setTimeout(() => { if (frontend) showSource(); }, 0));
   bindCopy($('.editor .copy', section), () => code, () => shown);
-  setupDemo($('.demo', section), example);
+  showSource();
   $('#examples').append(section);
   const link = document.createElement('a');
   link.href = anchor.href;
