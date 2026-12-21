@@ -1,0 +1,21 @@
+name: el_server
+description: "A Hono-style Dart HTTP framework with middleware, routing, multipart forms and in-process request testing."
+version: 0.0.2
+resolution: workspace
+repository: https://github.com/luoyi58624/el_server/tree/main/packages/el_server
+issue_tracker: https://github.com/luoyi58624/el_server/issues
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  crypto: ^3.0.7
+  el_annotation: ^1.0.0
+  el_dart: ^1.0.0
+  el_log: ^1.0.0
+  mime: ^2.0.0
+  path: ^1.9.1
+
+dev_dependencies:
+  lints: ^6.0.0
+  test: ^1.31.1

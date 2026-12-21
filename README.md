@@ -13,12 +13,12 @@
 
 ### 1. 创建项目，添加本地依赖
 
-在 `el_server` 源码目录的**上一级**执行，保证新项目和框架源码位于同一目录下：
+在 `el_server` 仓库的**上一级**执行。新项目与仓库同级，本地依赖指向仓库内的核心包：
 
 ```sh
 dart create -t console hello_server
 cd hello_server
-dart pub add "el_server@{path: ../el_server}"
+dart pub add "el_server@{path: ../el_server/packages/el_server}"
 ```
 
 如果已有 Dart 项目，直接在项目根目录执行最后一条命令，把路径改为实际的源码位置。
@@ -83,8 +83,20 @@ dart run bin/main.dart
 
 ## 本地开发
 
+本仓库使用 Dart Pub Workspace 和 Melos。根工程只管理工作区，核心包不依赖插件。
+
+| 包 | 用途 |
+| --- | --- |
+| [el_server](packages/el_server) | HTTP 框架，原有导入路径保持不变 |
+| [el_openapi](packages/el_openapi) | OpenAPI 接口文档生成（预留） |
+| [el_validator](packages/el_validator) | 请求参数校验（预留） |
+| [el_session](packages/el_session) | 会话管理（预留） |
+
+在仓库根目录执行以下命令。插件暂不发布，`example` 与各包共享工作区依赖。
+
 ```sh
 dart pub get
+dart run melos list
 dart run melos run check
 ```
 
