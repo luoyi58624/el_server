@@ -88,8 +88,7 @@ ElMiddleware cors({CorsOptions options = const CorsOptions()}) {
       if (options.maxAge != null) {
         c.header('access-control-max-age', '${options.maxAge}');
       }
-      c.body('', statusCode: 204);
-      return;
+      return c.body('', statusCode: 204);
     }
 
     return next();

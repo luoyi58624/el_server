@@ -54,8 +54,7 @@ ElMiddleware basicAuth(BasicAuthOptions options) {
 
     if (username == null || !(await options.verify(username, password ?? ''))) {
       c.header('www-authenticate', 'Basic realm="${options.realm}"');
-      c.text('Unauthorized', statusCode: 401);
-      return;
+      return c.text('Unauthorized', statusCode: 401);
     }
 
     c.set('username', username);

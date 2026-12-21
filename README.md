@@ -2,7 +2,7 @@
 
 简洁的 Hono 风格 Dart Web 框架，构建在 `dart:io` 之上。
 
-- **Radix-Trie 路由**：静态段 > 参数段 > 通配段，查询与路由数量无关
+- **分段 Trie 路由**：静态段 > 参数段 > 通配段
 - **洋葱中间件**：koa-compose 风格，支持路径作用域与提前终止
 - **上下文一体化**：请求读取、参数解析、响应生成都收敛在 `ElContext`
 - **零 HTTP 依赖测试**：`handle()` / `request()` 直接跑完整请求链路，无需起端口
@@ -72,13 +72,16 @@ app.get('/search', (c) async {
 
 ## 中间件
 
+中间件必须返回 ElResponse，不需要后处理时直接写 `return next();`。
+
 洋葱模型：`await next()` 之前的代码在 handler 前执行，之后在 handler 后执行。
 
 ```dart
 app.use((c, next) async {
   print('${c.method} ${c.path}');
-  await next(); // 继续处理
-  print('done'); // handler 完成后执行
+  final response = await next(); // 继续处理
+  print(response.statusCode);
+  return response;
 });
 
 // 路径作用域中间件：只作用于 /api 及其子路径
@@ -106,7 +109,7 @@ app.onError((error, c) {
 
 ```dart
 final api = ElServer()
-  ..use(auth, path: '/api')
+  ..use(auth)
   ..get('/users', (c) => c.json({'users': []}));
 
 final app = ElServer()..route('/api/v1', api); // GET /api/v1/users

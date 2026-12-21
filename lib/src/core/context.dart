@@ -30,13 +30,10 @@ class ElContext {
   /// 查询参数
   Map<String, String> get query => request.queryParameters;
 
-  /// 是否已生成响应（中间件链据此提前终止）
-  bool finalized = false;
-
   /// 请求处理过程中产生的错误（供 after 阶段中间件检查）
   Object? error;
 
-  /// 已生成的响应
+  /// 最近一层返回的响应，供 await next() 之后的日志等逻辑读取。
   ElResponse? get response => _response;
   ElResponse? _response;
 
@@ -44,10 +41,10 @@ class ElContext {
   final Map<String, String> _pathParams;
 
   /// 上下文变量（中间件间传递）
-  final Map<String, Object> _variables = {};
+  late final Map<String, Object> _variables = {};
 
   /// 追加的响应头（响应生成时合并）
-  final Map<String, String> _responseHeaders = {};
+  Map<String, String>? _responseHeaders;
 
   /// 读取路径参数，不存在时抛 [ArgumentError]
   ///
@@ -79,64 +76,59 @@ class ElContext {
   /// 读取上下文变量，不存在时返回 null
   T? get<T>(String key) => _variables[key] as T?;
 
-  /// 追加响应头：响应已生成（after 阶段）时直接写入响应，否则暂存待合并
+  /// 为本次请求添加响应头，即使中间件替换响应也会保留。
   void header(String key, String value) {
-    final res = _response;
-    if (res != null) {
-      res.headers[key] = value;
-    } else {
-      _responseHeaders[key] = value;
-    }
-  }
-
-  /// 固化响应：合并追加的响应头并标记 [finalized]
-  void finalize(ElResponse response) {
-    if (_response != null) return;
-    response.headers.addAll(_responseHeaders);
-    _response = response;
-    finalized = true;
-  }
-
-  ElResponse _finalize(ElResponse response) {
-    finalize(response);
-    return response;
+    (_responseHeaders ??= {})[key] = value;
+    _response?.headers[key] = value;
   }
 
   /// JSON 响应
   ElResponse json(Object? body, {int statusCode = 200, Map<String, String>? headers}) {
-    return _finalize(ElResponse.json(body, statusCode: statusCode, headers: headers));
+    return ElResponse.json(body, statusCode: statusCode, headers: headers);
   }
 
   /// 纯文本响应
   ElResponse text(String text, {int statusCode = 200, Map<String, String>? headers}) {
-    return _finalize(ElResponse.text(text, statusCode: statusCode, headers: headers));
+    return ElResponse.text(text, statusCode: statusCode, headers: headers);
   }
 
   /// HTML 响应
   ElResponse html(String html, {int statusCode = 200, Map<String, String>? headers}) {
-    return _finalize(ElResponse.html(html, statusCode: statusCode, headers: headers));
+    return ElResponse.html(html, statusCode: statusCode, headers: headers);
   }
 
   /// 原始字节响应
   ElResponse body(Object? body, {int statusCode = 200, Map<String, String>? headers}) {
-    return _finalize(ElResponse.body(body, statusCode: statusCode, headers: headers));
+    return ElResponse.body(body, statusCode: statusCode, headers: headers);
   }
 
   /// 流式响应（文件下载、SSE 等）
   ElResponse stream(Stream<List<int>> body, {int statusCode = 200, Map<String, String>? headers}) {
-    return _finalize(ElResponse.stream(body, statusCode: statusCode, headers: headers));
+    return ElResponse.stream(body, statusCode: statusCode, headers: headers);
   }
 
   /// 重定向响应，默认 302
   ElResponse redirect(String location, [int statusCode = 302]) {
-    return _finalize(ElResponse.redirect(location, statusCode));
+    return ElResponse.redirect(location, statusCode);
   }
 
   /// 404 响应
   ElResponse notFound([String message = 'Not Found']) {
-    return _finalize(ElResponse.notFound(body: message));
+    return ElResponse.notFound(body: message);
   }
 
   /// 底层 dart:io 的 [HttpRequest]（serve() 分发时可用）
   HttpRequest? get raw => request.raw;
+}
+
+/// 分发器维护只读响应视图，响应本身始终由返回值决定。
+extension ElContextDispatch on ElContext {
+  ElResponse recordResponse(ElResponse response) {
+    if (!identical(_response, response)) {
+      final headers = _responseHeaders;
+      if (headers != null) response.headers.addAll(headers);
+      _response = response;
+    }
+    return response;
+  }
 }

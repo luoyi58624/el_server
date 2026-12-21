@@ -26,7 +26,7 @@ class ElResponse {
 
   /// 原始字节响应
   factory ElResponse.body(Object? body, {int statusCode = 200, Map<String, String>? headers, Encoding? encoding}) {
-    return ElResponse._(statusCode, bodyContent: body, headers: headers, encoding: encoding);
+    return ElResponse._(statusCode, bodyContent: body, headers: {...?headers}, encoding: encoding);
   }
 
   /// JSON 响应，Content-Type 为 application/json
@@ -61,7 +61,7 @@ class ElResponse {
 
   /// 流式响应（文件下载、SSE 等）
   factory ElResponse.stream(Stream<List<int>> body, {int statusCode = 200, Map<String, String>? headers}) {
-    return ElResponse._(statusCode, bodyContent: body, headers: headers);
+    return ElResponse._(statusCode, bodyContent: body, headers: {...?headers});
   }
 
   /// 404 响应

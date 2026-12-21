@@ -29,173 +29,99 @@ class ElMatchResult {
   final List<String> captured;
 }
 
-/// 基于 Radix-Trie 的路由匹配器。
-///
-/// 支持三种节点：
-/// - 静态段：`/users/me`
-/// - 参数段：`/users/:id`（匹配单个非空段）
-/// - 通配段：`/static/*`（匹配剩余全部，不捕获）、`/static/*filepath`（捕获剩余全部）
-///
-/// 匹配优先级：静态 > 参数 > 通配；中间件（'ALL'）沿最佳匹配路径从根到叶收集，
-/// 因此带路径前缀注册的中间件天然作用于其全部子路径。
+/// 分段路由树。每种 HTTP 方法独立匹配，优先级为静态段、参数段、通配段。
+/// 中间件按路径前缀单独收集，不因路由回溯或 404 丢失。
 class ElRouter {
-  final _ElNode _root = _ElNode();
-
-  final List<ElRouteEntry> _routes = [];
+  final _roots = <String, _ElNode>{};
+  final _routes = <ElRouteEntry>[];
 
   /// 全部已注册的路由条目（只读）
   List<ElRouteEntry> get routes => List.unmodifiable(_routes);
 
-  /// 注册一条路由，[handler] 为 ElHandler 或 ElMiddleware
+  /// 注册路由或中间件。通配符只能放在最后一段。
   void add(String method, String path, Object handler) {
-    final entry = ElRouteEntry(method: method, path: path, handler: handler, paramNames: _paramNamesOf(path));
-    _routes.add(entry);
-
-    // 全匹配：'*' 与 '/*' 等价，注册在根节点（对所有路径生效的中间件）
-    if (path == '*' || path == '/*') {
-      _addHandler(_root, method, entry);
-      return;
-    }
-
-    var node = _root;
-    for (final segment in _segments(path)) {
+    final segments = _segments(path);
+    final names = <String>[];
+    var node = _roots.putIfAbsent(method, _ElNode.new);
+    for (var i = 0; i < segments.length; i++) {
+      final segment = segments[i];
       if (segment.startsWith('*')) {
-        // 通配段必须是最后一段
-        final wildcard = node.wildcardChild ??= _ElNode()
-          ..wildcardName = segment.length > 1 ? segment.substring(1) : null;
-        node = wildcard;
-        break;
+        if (i != segments.length - 1) throw ArgumentError.value(path, 'path', '通配符必须位于末尾');
+        // 中间件本身就覆盖子路径，/api/* 与 /api 作用域相同。
+        if (method != 'ALL') node = node.wildcardChild ??= _ElNode();
+        if (segment.length > 1) names.add(segment.substring(1));
       } else if (segment.startsWith(':')) {
+        names.add(segment.substring(1));
         node = node.paramChild ??= _ElNode();
       } else {
-        node = node.staticChildren.putIfAbsent(segment, () => _ElNode());
+        node = node.staticChildren.putIfAbsent(segment, _ElNode.new);
       }
     }
-    _addHandler(node, method, entry);
+    final entry = ElRouteEntry(method: method, path: path, handler: handler, paramNames: names);
+    _routes.add(entry);
+    node.entries.add(entry);
   }
 
-  /// 匹配 [method] + [path]，返回命中的条目链与参数值，无命中返回 null
+  /// HEAD 优先匹配显式路由，未命中再尝试 GET。只有中间件命中时由服务器补上 404。
   ElMatchResult? match(String method, String path) {
+    final segments = _segments(path);
+    final entries = <ElRouteEntry>[];
+    _roots['ALL']?.collect(segments, 0, entries);
     final captured = <String>[];
-    final all = <ElRouteEntry>[];
-    final node = _matchNode(_root, _segments(path), 0, captured, all);
-
-    if (node != null) {
-      final entries = <ElRouteEntry>[...all, ...?node.handlers[method]];
-      if (entries.isEmpty) return null;
-      return ElMatchResult(entries, captured);
-    }
-
-    // 路由未命中但存在匹配路径的中间件（如 '*'）：仍返回中间件链，
-    // 由中间件链尾部的 notFound 兜底（中间件对 404 请求同样生效）
-    if (all.isNotEmpty) return ElMatchResult(all, const []);
-    return null;
-  }
-
-  static void _addHandler(_ElNode node, String method, ElRouteEntry entry) {
-    node.handlers.putIfAbsent(method, () => []).add(entry);
-  }
-
-  /// 深度优先匹配：静态 > 参数 > 通配，返回第一个完整命中的节点。
-  ///
-  /// [captured] 按位置序累积参数值（回溯时回退），[all] 累积路径上的中间件
-  /// （同样在回溯时截断，保证只有最佳匹配路径上的中间件生效）。
-  ///
-  /// 无名通配子节点（`/*`）匹配剩余全部路径，因此其 'ALL' 条目视为祖先级
-  /// 中间件，无论更深层是否命中都会收集；命名通配（`/*name`）是真正的路由
-  /// 模式，只在它成为最终命中节点时才收集并捕获。
-  _ElNode? _matchNode(_ElNode node, List<String> segments, int index, List<String> captured, List<ElRouteEntry> all) {
-    all.addAll(node.handlers['ALL'] ?? const []);
-
-    final wildcard = node.wildcardChild;
-    if (wildcard != null && wildcard.wildcardName == null) {
-      all.addAll(wildcard.handlers['ALL'] ?? const []);
-    }
-
-    if (index == segments.length) {
-      if (node.handlers.isNotEmpty) return node;
-      // 精确路径无 handler 时，命名通配可捕获空剩余
-      if (wildcard != null) {
-        if (wildcard.wildcardName != null) {
-          all.addAll(wildcard.handlers['ALL'] ?? const []);
-          captured.add('');
-        }
-        return wildcard;
-      }
-      return null;
-    }
-
-    final segment = segments[index];
-
-    final static = node.staticChildren[segment];
-    if (static != null) {
-      final before = all.length;
-      final matched = _matchNode(static, segments, index + 1, captured, all);
-      if (matched != null) return matched;
-      if (all.length > before) all.removeRange(before, all.length);
-    }
-
-    final param = node.paramChild;
-    if (param != null) {
-      captured.add(segment);
-      final before = all.length;
-      final matched = _matchNode(param, segments, index + 1, captured, all);
-      if (matched != null) return matched;
-      if (all.length > before) all.removeRange(before, all.length);
-      captured.removeLast();
-    }
-
-    // 静态、参数均未命中：通配兜底
-    if (wildcard != null) {
-      if (wildcard.wildcardName != null) {
-        all.addAll(wildcard.handlers['ALL'] ?? const []);
-        captured.add(segments.sublist(index).join('/'));
-      }
-      return wildcard;
-    }
-
-    return null;
+    var route = method == 'ALL' ? null : _roots[method]?.find(segments, 0, captured);
+    if (method == 'HEAD') route ??= _roots['GET']?.find(segments, 0, captured);
+    // 同一方法重复注册同一路径时，只分发第一个处理器，参数名也以它为准。
+    if (route != null) entries.add(route.entries.first);
+    return entries.isEmpty ? null : ElMatchResult(entries, captured);
   }
 
   /// 将路径拆分为段，忽略首尾的空段（'/' 与空路径均返回 []）
   static List<String> _segments(String path) {
-    if (path == '/') return const [];
+    if (path.isEmpty || path == '/') return const [];
     final segs = path.split('/');
     var start = segs.first.isEmpty ? 1 : 0;
     var end = segs.length;
     if (segs.last.isEmpty && segs.length > 1) end -= 1;
+    if (start == 0 && end == segs.length) return segs;
     if (start >= end) return const [];
     return segs.sublist(start, end);
   }
-
-  /// 提取路径模式中的参数名（位置序）：`:id` 与 `*filepath`
-  static List<String> _paramNamesOf(String path) {
-    final names = <String>[];
-    for (final segment in _segments(path)) {
-      if (segment.startsWith(':')) {
-        names.add(segment.substring(1));
-      } else if (segment.startsWith('*') && segment.length > 1) {
-        names.add(segment.substring(1));
-      }
-    }
-    return names;
-  }
 }
 
-/// 路由树节点
 class _ElNode {
-  /// 静态段子节点
-  final Map<String, _ElNode> staticChildren = {};
-
-  /// 参数段子节点（`/:xxx`）
+  final staticChildren = <String, _ElNode>{};
   _ElNode? paramChild;
-
-  /// 通配段子节点（`/*` 或 `/*name`）
   _ElNode? wildcardChild;
+  final entries = <ElRouteEntry>[];
 
-  /// 通配捕获名，null 表示不捕获
-  String? wildcardName;
+  /// 收集匹配前缀，静态和参数前缀可以同时生效。
+  void collect(List<String> segments, int index, List<ElRouteEntry> result) {
+    if (entries.isNotEmpty) result.addAll(entries);
+    if (index == segments.length) return;
+    final segment = segments[index];
+    staticChildren[segment]?.collect(segments, index + 1, result);
+    if (segment.isNotEmpty) paramChild?.collect(segments, index + 1, result);
+  }
 
-  /// 本节点注册的条目：method（'ALL'/'GET'/...）→ 注册序列表
-  final Map<String, List<ElRouteEntry>> handlers = {};
+  _ElNode? find(List<String> segments, int index, List<String> captured) {
+    if (index == segments.length) {
+      if (entries.isNotEmpty) return this;
+    } else {
+      final segment = segments[index];
+      final exact = staticChildren[segment]?.find(segments, index + 1, captured);
+      if (exact != null) return exact;
+
+      if (paramChild != null && segment.isNotEmpty) {
+        captured.add(segment);
+        final match = paramChild!.find(segments, index + 1, captured);
+        if (match != null) return match;
+        captured.removeLast();
+      }
+    }
+    final wildcard = wildcardChild;
+    if (wildcard != null && wildcard.entries.first.paramNames.length > captured.length) {
+      captured.add(segments.skip(index).join('/'));
+    }
+    return wildcard;
+  }
 }

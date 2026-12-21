@@ -20,7 +20,7 @@ ElMiddleware logger({
   FutureOr<void> Function(ElContext c, int durationMs)? onResponse,
 }) {
   return (c, next) async {
-    final start = DateTime.now();
+    final watch = Stopwatch()..start();
 
     if (onRequest != null) {
       await onRequest(c);
@@ -28,13 +28,14 @@ ElMiddleware logger({
       print('<-- ${c.method} ${c.request.uri}');
     }
 
-    await next();
+    final response = await next();
 
-    final durationMs = DateTime.now().difference(start).inMilliseconds;
+    final durationMs = watch.elapsedMilliseconds;
     if (onResponse != null) {
       await onResponse(c, durationMs);
     } else {
       print('--> ${c.method} ${c.request.uri} ${c.response?.statusCode} ${durationMs}ms');
     }
+    return response;
   };
 }

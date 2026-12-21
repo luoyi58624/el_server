@@ -11,25 +11,21 @@ import 'router.dart';
 /// 路由处理器：接收 [ElContext]，返回 [ElResponse]
 typedef ElHandler = FutureOr<ElResponse> Function(ElContext c);
 
-/// 中间件：在调用 [next] 前后执行逻辑，可直接返回响应提前终止
-/// （如 `c.json(...)`），也可直接 return 响应对象。
-typedef ElMiddleware = FutureOr<void> Function(ElContext c, ElNext next);
+/// 中间件必须返回响应。可直接返回 next()、替换下游响应，或提前返回而不调用下游。
+typedef ElMiddleware = FutureOr<ElResponse> Function(ElContext c, ElNext next);
 
-/// 调用下一个中间件
-typedef ElNext = Future<void> Function();
+/// 调用下一层并获取响应，每层只能调用一次。
+typedef ElNext = Future<ElResponse> Function();
 
 /// 错误处理器
 typedef ElErrorHandler = FutureOr<ElResponse> Function(Object error, ElContext c);
-
-/// 中间件链条目（统一为 (c, next) 签名）
-typedef _ElChain = FutureOr<void> Function(ElContext c, ElNext next);
 
 /// 简洁的 Hono 风格 Web 框架。
 ///
 /// ```dart
 /// final app = ElServer();
-/// app.use((c, next) async {
-///   await next();
+/// app.use((c, next) {
+///   return next();
 /// });
 /// app.get('/users/:id', (c) => c.json({'id': c.param('id')}));
 /// await app.serve(port: 8080);
@@ -73,9 +69,9 @@ class ElServer {
   /// 注册中间件，[path] 为 '*' 时作用于所有请求，否则作用于该路径及其全部子路径
   ///
   /// ```dart
-  /// app.use((c, next) async {
+  /// app.use((c, next) {
   ///   print('${c.method} ${c.path}');
-  ///   await next();
+  ///   return next();
   /// });
   /// app.use(myAuth, path: '/api');
   /// ```
@@ -114,32 +110,23 @@ class ElServer {
   /// final res = await app.handle(ElRequest('GET', Uri.parse('http://localhost/users/1')));
   /// ```
   Future<ElResponse> handle(ElRequest request) async {
-    final method = request.method == 'HEAD' ? 'GET' : request.method;
-    final match = _router.match(method, request.path);
+    final match = _router.match(request.method, request.path);
     final params = match == null ? const <String, String>{} : _paramsOf(match);
     final context = ElContext(request, pathParams: params);
-    final chain = _buildChain(match);
 
     try {
-      return await _compose(chain, context);
+      return await _compose(match?.entries ?? const [], context);
     } catch (error, stack) {
       el.w(error, title: 'ElServer Error', stackTrace: stack);
       return context.text('Internal Server Error', statusCode: 500);
     }
   }
 
-  /// 按首个条目的参数名表将位置序捕获值映射为路径参数（同路径条目参数一致）
+  /// 中间件在前，最后一个条目才可能是路由。
   Map<String, String> _paramsOf(ElMatchResult match) {
-    final entries = match.entries;
-    for (final entry in entries) {
-      if (entry.method == 'ALL' || entry.paramNames.isEmpty) continue;
-      final params = <String, String>{};
-      for (var i = 0; i < entry.paramNames.length; i++) {
-        params[entry.paramNames[i]] = match.captured[i];
-      }
-      return params;
-    }
-    return const {};
+    final route = match.entries.last;
+    if (route.method == 'ALL' || route.paramNames.isEmpty) return const {};
+    return {for (var i = 0; i < route.paramNames.length; i++) route.paramNames[i]: match.captured[i]};
   }
 
   /// 便捷请求入口（测试友好）：传入 URL 或路径，返回响应
@@ -174,74 +161,54 @@ class ElServer {
     return this;
   }
 
-  /// 将匹配条目包装为统一签名 (c, next)：中间件原样使用，路由 handler
-  /// 的结果经 [ElContext.finalize] 固化。
-  List<_ElChain> _buildChain(ElMatchResult? match) {
-    if (match == null) return const [];
-
-    final chain = <_ElChain>[];
-    for (final entry in match.entries) {
-      if (entry.method == 'ALL') {
-        final middleware = entry.handler as ElMiddleware;
-        chain.add((c, next) => middleware(c, next));
-      } else {
-        final handler = entry.handler as ElHandler;
-        chain.add((c, next) async {
-          c.finalize(await handler(c));
-        });
-      }
-    }
-    return chain;
-  }
-
-  /// koa-compose 风格的洋葱链：错误在链内捕获（外层中间件 after 阶段仍可执行），
-  /// 未命中路由时由 notFound 兜底。
-  Future<ElResponse> _compose(List<_ElChain> chain, ElContext context) async {
-    final notFound = _notFoundHandler ?? (c) => c.text('Not Found', statusCode: 404);
-    final errorHandler = _errorHandler ?? _defaultError;
-
+  /// 直接执行匹配结果，不再为每次请求构造一组 handler 包装函数。
+  Future<ElResponse> _compose(List<ElRouteEntry> entries, ElContext context) {
     var index = -1;
 
     Future<ElResponse> dispatch(int i) async {
-      if (i <= index) {
-        throw StateError('ElServer Error: next() 被多次调用');
-      }
+      if (i <= index) throw StateError('ElServer Error: next() 被多次调用');
       index = i;
 
-      if (context.finalized) return context.response!;
-
+      ElResponse response;
       try {
-        if (i < chain.length) {
-          await chain[i](context, () => dispatch(i + 1));
-          if (!context.finalized) {
-            throw StateError('ElServer Error: 中间件链执行完毕但未产生响应');
+        if (i == entries.length) {
+          response = _notFoundHandler == null ? context.notFound() : await _notFoundHandler!(context);
+        } else {
+          final entry = entries[i];
+          if (entry.method == 'ALL') {
+            response = await (entry.handler as ElMiddleware)(context, () => dispatch(i + 1));
+          } else {
+            response = await (entry.handler as ElHandler)(context);
           }
-          return context.response!;
         }
-        final res = await notFound(context);
-        context.finalize(res);
-        return res;
-      } catch (error) {
-        context.error = error;
-        final res = await errorHandler(error, context);
-        context.finalize(res);
-        return res;
+      } catch (error, stack) {
+        response = await _handleError(error, stack, context);
       }
+      return context.recordResponse(response);
     }
 
     return dispatch(0);
   }
 
-  static FutureOr<ElResponse> _defaultError(Object error, ElContext c) {
-    el.w(error, title: 'ElServer Error');
-    return c.text('Internal Server Error', statusCode: 500);
+  /// 错误处理器自身失败时直接兜底，避免外层中间件重复调用它。
+  Future<ElResponse> _handleError(Object error, StackTrace stack, ElContext context) async {
+    context.error = error;
+    final handler = _errorHandler;
+    if (handler != null) {
+      try {
+        return await handler(error, context);
+      } catch (failure, trace) {
+        el.w(failure, title: 'ElServer onError', stackTrace: trace);
+      }
+    }
+    el.w(error, title: 'ElServer Error', stackTrace: stack);
+    return context.text('Internal Server Error', statusCode: 500);
   }
 
   Future<void> _onRequest(HttpRequest httpRequest) async {
-    final request = ElRequest.fromHttp(httpRequest);
-    final response = await handle(request);
     final httpResponse = httpRequest.response;
     try {
+      final response = await handle(ElRequest.fromHttp(httpRequest));
       httpResponse.statusCode = response.statusCode;
       response.headers.forEach((key, value) {
         if (key.toLowerCase() == 'set-cookie') {
@@ -262,8 +229,13 @@ class ElServer {
         httpResponse.add(chunk);
       }
       await httpResponse.close();
-    } catch (error) {
-      el.w(error, title: 'ElServer 响应发送失败');
+    } catch (error, stack) {
+      el.w(error, title: 'ElServer 请求处理失败', stackTrace: stack);
+      try {
+        httpResponse.statusCode = 500;
+      } catch (_) {
+        // 已发送响应头时只能关闭连接。
+      }
       try {
         await httpResponse.close();
       } catch (_) {}

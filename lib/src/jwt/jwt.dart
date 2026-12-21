@@ -133,15 +133,13 @@ ElMiddleware jwt(JwtOptions options) {
 
     if (token == null) {
       c.header('www-authenticate', options.scheme);
-      c.text('Unauthorized', statusCode: 401);
-      return;
+      return c.text('Unauthorized', statusCode: 401);
     }
 
     final payload = jwt.verify(token);
     if (payload == null) {
       c.header('www-authenticate', options.scheme);
-      c.text('Unauthorized', statusCode: 401);
-      return;
+      return c.text('Unauthorized', statusCode: 401);
     }
 
     c.set(options.payloadKey, payload);

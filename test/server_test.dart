@@ -98,13 +98,15 @@ void main() {
       final app = ElServer()
         ..use((c, next) async {
           log.add('a1');
-          await next();
+          final response = await next();
           log.add('a2');
+          return response;
         })
         ..use((c, next) async {
           log.add('b1');
-          await next();
+          final response = await next();
           log.add('b2');
+          return response;
         })
         ..get('/x', (c) async {
           log.add('h');
@@ -119,7 +121,7 @@ void main() {
       final app = ElServer()
         ..use((c, next) async {
           log.add('api');
-          await next();
+          return next();
         }, path: '/api')
         ..get('/api/users', (c) => c.text('users'))
         ..get('/other', (c) => c.text('other'));
@@ -145,7 +147,7 @@ void main() {
       final app = ElServer()
         ..use((c, next) async {
           c.set('user', 'alice');
-          await next();
+          return next();
         })
         ..get('/profile', (c) => c.json({'user': c.get<String>('user')}));
       final res = await app.request('/profile');
@@ -155,8 +157,9 @@ void main() {
     test('after 阶段可追加响应头', () async {
       final app = ElServer()
         ..use((c, next) async {
-          await next();
+          final response = await next();
           c.header('X-After', 'done');
+          return response;
         })
         ..get('/x', (c) => c.text('ok'));
       final res = await app.request('/x');
@@ -167,7 +170,7 @@ void main() {
       final app = ElServer()
         ..use((c, next) async {
           await next();
-          await next();
+          return next();
         })
         ..get('/x', (c) => c.text('ok'));
       final res = await app.request('/x');
@@ -205,8 +208,9 @@ void main() {
       final app = ElServer()
         ..use((c, next) async {
           log.add('before');
-          await next();
+          final response = await next();
           log.add('after');
+          return response;
         })
         ..get('/boom', (c) => throw StateError('boom'));
       final res = await app.request('/boom');
@@ -228,7 +232,7 @@ void main() {
       final api = ElServer()
         ..use((c, next) async {
           c.set('x', 1);
-          await next();
+          return next();
         })
         ..get('/u', (c) => c.json({'x': c.get<int>('x')}));
       final app = ElServer()..route('/api', api);
@@ -242,7 +246,7 @@ void main() {
       final app = ElServer()
         ..use((c, next) async {
           log.add('global');
-          await next();
+          return next();
         })
         ..route('/api', api);
       await app.request('/api/u');

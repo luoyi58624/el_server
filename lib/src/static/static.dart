@@ -49,8 +49,7 @@ ElMiddleware serveStatic(String root, {String? path, String? index, DotFiles dot
         case DotFiles.ignore:
           return next();
         case DotFiles.deny:
-          c.text('Forbidden', statusCode: 403);
-          return;
+          return c.text('Forbidden', statusCode: 403);
         case DotFiles.allow:
           break;
       }
@@ -66,7 +65,10 @@ ElMiddleware serveStatic(String root, {String? path, String? index, DotFiles dot
       return next();
     }
 
-    c.stream(file.openRead(), headers: {'content-type': lookupMimeType(file.path) ?? 'application/octet-stream'});
+    return c.stream(
+      file.openRead(),
+      headers: {'content-type': lookupMimeType(file.path) ?? 'application/octet-stream'},
+    );
   };
 }
 
